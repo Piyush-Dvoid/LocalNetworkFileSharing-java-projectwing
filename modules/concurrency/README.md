@@ -10,7 +10,7 @@ The ONLY place in the project that creates threads. Implements the `TaskRunner` 
 
 | Setting | Default |
 |---|---:|
-| Worker threads | 4 |
+| Worker threads | 16 |
 | Queue capacity | 100 tasks |
 | Scheduler threads | 2 |
 | Thread type | Named daemon threads |
@@ -20,6 +20,8 @@ Custom worker limits can be configured with:
 `new TaskExecutor(workerThreads, queueCapacity)`
 
 Both values must be positive.
+
+The accept loop, discovery listener, connection handlers, and file transfers share this worker pool. The bounded queue helps prevent unbounded task accumulation.
 
 ### Execution and rejection policy
 

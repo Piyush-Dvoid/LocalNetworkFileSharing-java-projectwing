@@ -20,7 +20,7 @@ public class TaskExecutor implements TaskRunner {
 
     private static final Logger LOG = Logger.getLogger(TaskExecutor.class.getName());
 
-    private static final int DEFAULT_WORKER_THREADS = 4;
+    private static final int DEFAULT_WORKER_THREADS = 16;
     private static final int DEFAULT_QUEUE_CAPACITY = 100;
     private static final int SCHEDULER_THREADS = 2;
     private static final long SHUTDOWN_TIMEOUT_SECONDS = 2;
@@ -81,7 +81,7 @@ public class TaskExecutor implements TaskRunner {
 
         try {
             return scheduler.scheduleAtFixedRate(
-                    logFailures(task),
+                    logPeriodicFailures(task),
                     initialDelayMs,
                     periodMs,
                     TimeUnit.MILLISECONDS
@@ -128,6 +128,20 @@ public class TaskExecutor implements TaskRunner {
             scheduler.shutdownNow();
             Thread.currentThread().interrupt();
         }
+    }
+
+    private static Runnable logPeriodicFailures(Runnable task) {
+        return () -> {
+            try {
+                task.run();
+            } catch (RuntimeException | Error exception) {
+                LOG.log(
+                        Level.SEVERE,
+                        "Periodic task failed on thread " + Thread.currentThread().getName(),
+                        exception
+                );
+            }
+        };
     }
 
     private static Runnable logFailures(Runnable task) {

@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -16,7 +17,6 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class TaskExecutorTest {
@@ -178,6 +178,29 @@ class TaskExecutorTest {
             assertTrue(workerNames.size() <= workerLimit);
         } finally {
             releaseWorkers.countDown();
+            executor.shutdown();
+        }
+    }
+    @Test
+    void periodicTaskContinuesAfterFailure() throws Exception {
+        TaskExecutor executor = new TaskExecutor();
+        AtomicInteger attempts = new AtomicInteger();
+        CountDownLatch successfulRuns = new CountDownLatch(2);
+
+        try {
+            executor.scheduleAtFixedRate(() -> {
+                int attempt = attempts.incrementAndGet();
+
+                if (attempt == 1) {
+                    throw new IllegalStateException("Expected test failure");
+                }
+
+                successfulRuns.countDown();
+            }, 0, 10);
+
+            assertTrue(successfulRuns.await(5, TimeUnit.SECONDS));
+            assertTrue(attempts.get() >= 3);
+        } finally {
             executor.shutdown();
         }
     }
