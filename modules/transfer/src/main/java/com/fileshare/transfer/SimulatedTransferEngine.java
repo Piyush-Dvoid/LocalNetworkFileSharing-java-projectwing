@@ -87,12 +87,12 @@ public class SimulatedTransferEngine implements TransferEngine {
             if (session.status().isTerminal()) {
                 return;
             }
-            session.setStatus(TransferStatus.CANCELLED);
-            Future<?> f = running.remove(transferId);
-            if (f != null) {
-                f.cancel(true);
+            if (store.transition(session, TransferStatus.CANCELLED)) {
+                Future<?> f = running.remove(transferId);
+                if (f != null) {
+                    f.cancel(true);
+                }
             }
-            store.publish(session);
         });
     }
 
@@ -130,10 +130,7 @@ public class SimulatedTransferEngine implements TransferEngine {
     }
 
     private void transition(TransferSession session, TransferStatus next) {
-        if (!session.status().isTerminal()) {
-            session.setStatus(next);
-            store.publish(session);
-        }
+        store.transition(session, next);
     }
 
     private void pause() throws InterruptedException {
