@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.Locale;
 
@@ -33,23 +35,19 @@ public final class ValidationUtils {
 
             int codePoint = untrusted.codePointAt(offset);
             int type = Character.getType(codePoint);
-
             if (Character.isISOControl(codePoint) || type == Character.FORMAT) {
                 throw new IllegalArgumentException("Control characters are not allowed");
             }
-
             offset += Character.charCount(codePoint);
         }
 
         String normalized = Normalizer.normalize(untrusted, Normalizer.Form.NFKC);
-
         if (normalized.isBlank()) {
             throw new IllegalArgumentException("File name must not be blank");
         }
 
         String pathForm = normalized.replace('\\', '/');
         String[] components = pathForm.split("/", -1);
-
         for (String component : components) {
             if (component.equals("..")) {
                 throw new IllegalArgumentException("Path traversal is not allowed");
@@ -60,11 +58,9 @@ public final class ValidationUtils {
         }
 
         String name = components[components.length - 1];
-
         if (name.isEmpty() || name.equals(".") || name.equals("..")) {
             throw new IllegalArgumentException("Invalid file name");
         }
-
         if (name.endsWith(".") || name.endsWith(" ")) {
             throw new IllegalArgumentException("Trailing dots and spaces are not allowed");
         }
@@ -72,7 +68,6 @@ public final class ValidationUtils {
         for (int offset = 0; offset < name.length();) {
             int codePoint = name.codePointAt(offset);
             int type = Character.getType(codePoint);
-
             if (Character.isISOControl(codePoint)
                     || type == Character.FORMAT
                     || codePoint == 0x2215
@@ -80,16 +75,15 @@ public final class ValidationUtils {
                     || codePoint == 0x29F8) {
                 throw new IllegalArgumentException("Control or misleading Unicode character");
             }
-
             if ("<>:\"|?*".indexOf(codePoint) >= 0) {
                 throw new IllegalArgumentException("Invalid file name character");
             }
-
             offset += Character.charCount(codePoint);
         }
 
-        String deviceName = name.split("\\.", 2)[0].toUpperCase(Locale.ROOT);
-
+        String deviceName = name.split("\\.", 2)[0]
+                .replaceAll("[ .]+$", "")
+                .toUpperCase(Locale.ROOT);
         if (deviceName.matches("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]")) {
             throw new IllegalArgumentException("Reserved device name");
         }
@@ -97,7 +91,6 @@ public final class ValidationUtils {
         if (name.getBytes(StandardCharsets.UTF_8).length > MAX_FILE_NAME_BYTES) {
             throw new IllegalArgumentException("File name exceeds 255 UTF-8 bytes");
         }
-
         return name;
     }
 
@@ -119,6 +112,10 @@ public final class ValidationUtils {
     /**
      * Returns a normalized candidate path only when it remains inside dir.
      * Existing symbolic links are resolved to prevent symlink escapes.
+     *
+     * This is a validation check, not a race-free file creation operation.
+     * The filesystem may change after this method returns (TOCTOU). Callers
+     * must use safe filesystem operations when creating or opening the file.
      */
     public static Path requireInside(Path dir, Path candidate) {
         if (dir == null || candidate == null) {
@@ -141,23 +138,28 @@ public final class ValidationUtils {
 
             Path current = realDir;
             Path relative = realDir.relativize(resolved);
-            int index = 0;
 
-            for (Path part : relative) {
-                current = current.resolve(part);
-                index++;
+            for (int index = 0; index < relative.getNameCount(); index++) {
+                current = current.resolve(relative.getName(index));
 
-                if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                    current = current.toRealPath();
-
-                    if (!current.startsWith(realDir)) {
-                        throw new IllegalArgumentException("Symbolic link escapes target directory");
-                    }
-                } else {
-                    while (index < relative.getNameCount()) {
-                        current = current.resolve(relative.getName(index++));
+                BasicFileAttributes attributes;
+                try {
+                    attributes = Files.readAttributes(
+                            current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                } catch (NoSuchFileException missing) {
+                    for (int remaining = index + 1;
+                            remaining < relative.getNameCount(); remaining++) {
+                        current = current.resolve(relative.getName(remaining));
                     }
                     break;
+                }
+
+                // Resolve outside the missing-path catch: broken or inaccessible
+                // symbolic links must be rejected, not treated as nonexistent paths.
+                current = current.toRealPath();
+                if (!current.startsWith(realDir)) {
+                    throw new IllegalArgumentException(
+                            "Symbolic link escapes target directory");
                 }
             }
 

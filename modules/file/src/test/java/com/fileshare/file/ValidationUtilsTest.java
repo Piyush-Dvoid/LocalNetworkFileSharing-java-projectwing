@@ -3,8 +3,10 @@ package com.fileshare.file;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -37,11 +39,14 @@ class ValidationUtilsTest {
     void rejectsEmptyControlAndUnsafeNames() {
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName(null));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName(""));
-        assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("bad" + (char) 0xD800));
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("bad" + (char) 0xD800));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("   "));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("a\u0000b"));
-        assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("folder/\u0001bad.txt"));
-        assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("bad\u202Etxt.exe"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("folder/\u0001bad.txt"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("bad\u202Etxt.exe"));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("name."));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.sanitizeFileName("name "));
     }
@@ -49,7 +54,9 @@ class ValidationUtilsTest {
     @Test
     void rejectsReservedWindowsDeviceNames() {
         for (String name : new String[] {
-                "CON", "con.txt", "PRN", "AUX.log", "NUL", "COM1.txt", "LPT9"
+                "CON", "con.txt", "PRN", "AUX.log", "NUL",
+                "COM1.txt", "LPT9", "CON .txt", "NUL .log",
+                "COM1 .txt", "LPT9 .data"
         }) {
             assertThrows(IllegalArgumentException.class,
                     () -> ValidationUtils.sanitizeFileName(name), name);
@@ -58,14 +65,33 @@ class ValidationUtilsTest {
 
     @Test
     void acceptsUnicodeAndNormalizesCompatibilityCharacters() {
-        assertEquals("résumé.txt", ValidationUtils.sanitizeFileName("résumé.txt"));
+        assertEquals("r\u00E9sum\u00E9.txt",
+                ValidationUtils.sanitizeFileName("r\u00E9sum\u00E9.txt"));
+        assertEquals("ABC.txt",
+                ValidationUtils.sanitizeFileName("\uFF21\uFF22\uFF23.txt"));
         assertEquals("file.txt", ValidationUtils.sanitizeFileName("file.txt"));
     }
 
     @Test
+    void rejectsMisleadingUnicodeSeparators() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("folder\u2215file.txt"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("folder\u2044file.txt"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ValidationUtils.sanitizeFileName("folder\u29F8file.txt"));
+    }
+
+    @Test
+    void acceptsValidSupplementaryUnicodeCharacters() {
+        String name = "report-\uD83D\uDE00.txt";
+        assertEquals(name, ValidationUtils.sanitizeFileName(name));
+    }
+
+    @Test
     void rejectsNamesLongerThan255Utf8Bytes() {
-        String tooLong = "é".repeat(128);
-        assertTrue(tooLong.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255);
+        String tooLong = "\u00E9".repeat(128);
+        assertTrue(tooLong.getBytes(StandardCharsets.UTF_8).length > 255);
         assertThrows(IllegalArgumentException.class,
                 () -> ValidationUtils.sanitizeFileName(tooLong));
     }
@@ -80,7 +106,6 @@ class ValidationUtilsTest {
     void validatesFileSizes() {
         ValidationUtils.validateSize(0, 100);
         ValidationUtils.validateSize(100, 100);
-
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.validateSize(-1, 100));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.validateSize(101, 100));
         assertThrows(IllegalArgumentException.class, () -> ValidationUtils.validateSize(0, -1));
@@ -90,7 +115,6 @@ class ValidationUtilsTest {
     void acceptsPathsInsideDirectory() throws IOException {
         Path nested = Files.createDirectories(dir.resolve("nested"));
         Path candidate = nested.resolve("new-file.txt");
-
         assertEquals(dir.toRealPath().resolve("nested").resolve("new-file.txt"),
                 ValidationUtils.requireInside(dir, candidate));
     }
@@ -98,7 +122,6 @@ class ValidationUtilsTest {
     @Test
     void rejectsPathsOutsideDirectory() {
         Path outside = dir.getParent().resolve("outside.txt");
-
         assertThrows(IllegalArgumentException.class,
                 () -> ValidationUtils.requireInside(dir, outside));
         assertThrows(IllegalArgumentException.class,
@@ -113,12 +136,17 @@ class ValidationUtilsTest {
         Path link = dir.resolve("escape");
 
         try {
-            Files.createSymbolicLink(link, outside);
-        } catch (UnsupportedOperationException | IOException | SecurityException exception) {
-            return;
-        }
+            try {
+                Files.createSymbolicLink(link, outside);
+            } catch (UnsupportedOperationException | IOException | SecurityException exception) {
+                assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
+            }
 
-        assertThrows(IllegalArgumentException.class,
-                () -> ValidationUtils.requireInside(dir, link.resolve("file.txt")));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ValidationUtils.requireInside(dir, link.resolve("file.txt")));
+        } finally {
+            Files.deleteIfExists(link);
+            Files.deleteIfExists(outside);
+        }
     }
 }
