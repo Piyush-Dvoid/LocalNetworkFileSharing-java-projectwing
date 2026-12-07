@@ -35,3 +35,15 @@ Parallel work only works if everyone agrees on the shared contracts first. Every
 ## Definition of done
 - [ ] PR merged into `main` with `Closes #2`, `make check` green (CI), module owner approval, tests added where applicable.
 - [ ] Only your module (and `contracts` if agreed) changed; no imports of other modules.
+
+## Additive contract update — TransferProgress (Issue #31)
+
+The shared `TransferProgress` contract has been extended without removing or changing existing callers:
+
+- Moving-average speed uses a five-second window.
+- `etaSeconds()` returns `0` for completed transfers and `-1` when speed is unknown or stalled.
+- `progressSnapshot()` exposes an immutable `ProgressSnapshot` for UI consumers.
+- Existing `TransferProgress.snapshot()` and `TransferSession.snapshot()` remain available. Progress copies preserve moving-average history.
+- A monotonic `LongSupplier` clock is injectable for deterministic tests and is used by both `start()` and speed calculations.
+
+See `docs/contracts.md` for the public API reference. This additive change is covered by Issue #31.

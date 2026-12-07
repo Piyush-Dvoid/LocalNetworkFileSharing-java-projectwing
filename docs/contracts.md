@@ -43,3 +43,20 @@ from each other. Changes follow the **Contracts Stability Rule** in CONTRIBUTING
 
 ## Util (`contracts.util`)
 `FormatUtils` - `formatBytes`, `formatDuration`, `formatSpeed` for every UI.
+
+### Transfer progress API
+
+`TransferProgress` is the single shared implementation for tracking transfer progress.
+
+- `start()` begins timing using the configured monotonic clock.
+- `add(long bytes)` atomically adds transferred bytes without acquiring locks.
+- `percentage()` returns completion as a percentage from `0.0` to `100.0`.
+- `bytesPerSecond()` returns the moving-average speed in bytes per second.
+- `etaSeconds()` returns remaining seconds, `0` when complete, or `-1` when unknown or stalled.
+- `progressSnapshot()` returns an immutable `ProgressSnapshot` containing percentage, transferred bytes, total bytes, speed, and ETA.
+- `snapshot()` returns an independent `TransferProgress` copy, including its moving-average history.
+- The public `LongSupplier` constructor allows deterministic monotonic-clock injection.
+
+The moving average uses a five-second window with samples recorded at bounded intervals. Speed and ETA are recalculated on read; after five seconds without an update, speed becomes `0` and ETA becomes `-1`. Empty files report `100.0%` after start and ETA `0`. Completed transfers also report ETA `0`.
+
+`ProgressSnapshot` is an immutable record. Its percentage uses the `0.0–100.0` scale, speed uses bytes per second, and ETA uses seconds.
