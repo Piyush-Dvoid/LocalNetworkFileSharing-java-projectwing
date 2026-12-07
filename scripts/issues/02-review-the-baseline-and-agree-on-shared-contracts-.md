@@ -2,7 +2,7 @@ title: [contracts] Review the baseline and agree on shared contracts (class sign
 milestone: 0 - Foundation
 labels: module:contracts|module:docs|difficulty:medium|priority:mvp|help wanted
 ---
-**Module:** `contracts` (M1), `docs` (M8) Â· **Milestone:** 0 - Foundation Â· **Difficulty:** medium Â· **Priority:** MVP
+**Module:** `contracts` (M1), `docs` (M8) · **Milestone:** 0 - Foundation · **Difficulty:** medium · **Priority:** MVP
 **Suggested branch:** `docs/shared-contracts`
 
 > **Want to work on this?** Comment **"I'll take this"** below and the maintainer will assign it to you. One person per issue; check *Depends on* first. Read `CONTRIBUTING.md` and `docs/adding-a-module.md` before you start.

@@ -198,6 +198,37 @@ class TransferProgressTest {
     }
 
     @Test
+    void irregularUpdatesKeepMovingAverageStableWhenPollingBetweenSamples() {
+        AtomicLong clock = new AtomicLong();
+        TransferProgress progress = new TransferProgress(10_000, clock::get);
+
+        progress.start();
+
+        clock.set(SECOND);
+        progress.add(100);
+
+        clock.set(2 * SECOND + SECOND / 2);
+        progress.add(300);
+
+        clock.set(4 * SECOND);
+        progress.add(100);
+
+        clock.set(6 * SECOND);
+        double speedAtBoundary = progress.bytesPerSecond();
+
+        clock.set(6 * SECOND + SECOND / 10);
+        double speedAfterBoundary = progress.bytesPerSecond();
+
+        clock.set(6 * SECOND + SECOND / 5);
+        double speedFurtherAfterBoundary = progress.bytesPerSecond();
+
+        assertEquals(80.0, speedAtBoundary, 0.01);
+        assertEquals(76.0, speedAfterBoundary, 0.01);
+        assertEquals(72.0, speedFurtherAfterBoundary, 0.01);
+        assertTrue(speedAtBoundary > speedAfterBoundary);
+        assertTrue(speedAfterBoundary > speedFurtherAfterBoundary);
+    }
+    @Test
     void sparseUpdatesDoNotReuseOldSamplesAndRecoverWithFreshData() {
         AtomicLong clock = new AtomicLong();
         TransferProgress progress = new TransferProgress(10_000, clock::get);

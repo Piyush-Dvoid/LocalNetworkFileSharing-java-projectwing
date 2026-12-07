@@ -207,21 +207,37 @@ public class TransferProgress {
 
         List<Sample> samples = current.samples();
         long cutoff = now - WINDOW_NANOS;
-        Sample baseline = null;
 
-        for (Sample sample : samples) {
-            if (sample.timeNanos() >= cutoff) {
-                baseline = sample;
-                break;
+        Sample first = samples.get(0);
+        long baselineTime = first.timeNanos();
+        double baselineBytes = first.bytes();
+
+        if (cutoff > first.timeNanos()) {
+            for (int i = 1; i < samples.size(); i++) {
+                Sample previous = samples.get(i - 1);
+                Sample next = samples.get(i);
+
+                if (cutoff <= next.timeNanos()) {
+                    if (next.timeNanos() - previous.timeNanos() > WINDOW_NANOS) {
+                        baselineTime = next.timeNanos();
+                        baselineBytes = next.bytes();
+                    } else {
+                        double fraction = (double) (cutoff - previous.timeNanos())
+                                / (next.timeNanos() - previous.timeNanos());
+                        baselineTime = cutoff;
+                        baselineBytes = previous.bytes()
+                                + fraction * (next.bytes() - previous.bytes());
+                    }
+                    break;
+                }
+
+                baselineTime = next.timeNanos();
+                baselineBytes = next.bytes();
             }
         }
 
-        if (baseline == null) {
-            return 0.0;
-        }
-
-        long elapsed = now - baseline.timeNanos();
-        long transferred = current.transferredBytes() - baseline.bytes();
+        long elapsed = now - baselineTime;
+        double transferred = current.transferredBytes() - baselineBytes;
 
         if (elapsed <= 0 || transferred <= 0) {
             return 0.0;
