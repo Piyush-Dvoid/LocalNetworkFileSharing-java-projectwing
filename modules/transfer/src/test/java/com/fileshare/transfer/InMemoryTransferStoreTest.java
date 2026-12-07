@@ -3,12 +3,19 @@ package com.fileshare.transfer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fileshare.contracts.model.FileMetadata;
 import com.fileshare.contracts.model.TransferDirection;
 import com.fileshare.contracts.model.TransferSession;
 import com.fileshare.contracts.model.TransferStatus;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -138,6 +145,69 @@ class InMemoryTransferStoreTest {
     }
 
     @Test
+    void acceptsCancelledAndRejectedTransitions() {
+        InMemoryTransferStore store = new InMemoryTransferStore();
+        TransferSession cancelled = session("cancelled-test");
+        TransferSession rejected = session("rejected-test");
+        store.register(cancelled);
+        store.register(rejected);
+
+        assertTrue(store.transition(cancelled, TransferStatus.CANCELLED));
+        assertEquals(TransferStatus.CANCELLED, cancelled.status());
+        assertTrue(store.transition(rejected, TransferStatus.REJECTED));
+        assertEquals(TransferStatus.REJECTED, rejected.status());
+    }
+
+    @Test
+    void rejectsNullAndNegativeRetention() {
+        InMemoryTransferStore store = new InMemoryTransferStore();
+        assertThrows(IllegalArgumentException.class, () -> store.removeFinished(null));
+        assertThrows(IllegalArgumentException.class,
+                () -> store.removeFinished(Duration.ofNanos(-1)));
+    }
+
+    @Test
+    void concurrentTransitionsNotifyEachListenerInOrderExactlyOnce() throws Exception {
+        InMemoryTransferStore store = new InMemoryTransferStore();
+        Map<String, List<TransferStatus>> observed = new ConcurrentHashMap<>();
+
+        store.addListener(snapshot -> observed
+                .computeIfAbsent(snapshot.transferId(), ignored -> new CopyOnWriteArrayList<>())
+                .add(snapshot.status()));
+
+        int sessionCount = 40;
+        var executor = Executors.newFixedThreadPool(8);
+        List<Future<?>> futures = new java.util.ArrayList<>();
+
+        try {
+            for (int i = 0; i < sessionCount; i++) {
+                String id = "concurrent-" + i;
+                futures.add(executor.submit(() -> {
+                    TransferSession transfer = session(id);
+                    store.register(transfer);
+                    assertTrue(store.transition(transfer, TransferStatus.CONNECTING));
+                    assertTrue(store.transition(transfer, TransferStatus.RUNNING));
+                    assertTrue(store.transition(transfer, TransferStatus.VERIFYING));
+                    assertTrue(store.transition(transfer, TransferStatus.COMPLETED));
+                }));
+            }
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        List<TransferStatus> expected = List.of(
+                TransferStatus.PENDING, TransferStatus.CONNECTING,
+                TransferStatus.RUNNING, TransferStatus.VERIFYING,
+                TransferStatus.COMPLETED);
+
+        assertEquals(sessionCount, observed.size());
+        for (int i = 0; i < sessionCount; i++) {
+            assertEquals(expected, observed.get("concurrent-" + i));
+        }
+    }
     void zeroRetentionRemovesAllFinishedSessions() {
         InMemoryTransferStore store = new InMemoryTransferStore();
         TransferSession finished = session("finished");

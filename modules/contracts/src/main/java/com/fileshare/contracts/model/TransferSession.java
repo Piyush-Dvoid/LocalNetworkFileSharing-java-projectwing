@@ -17,10 +17,23 @@ public final class TransferSession {
     private volatile String message;
 
     public TransferSession(FileMetadata file, Peer peer, TransferDirection direction) {
+        this(file, peer, direction, new TransferProgress(
+                Objects.requireNonNull(file, "file").sizeBytes()), TransferStatus.PENDING, null);
+    }
+
+    private TransferSession(FileMetadata file, Peer peer, TransferDirection direction,
+                            TransferProgress progress, TransferStatus status, String message) {
         this.file = Objects.requireNonNull(file, "file");
-        this.peer = peer; // may be null on the receiving side until the peer is resolved
+        this.peer = peer;
         this.direction = Objects.requireNonNull(direction, "direction");
-        this.progress = new TransferProgress(file.sizeBytes());
+        this.progress = Objects.requireNonNull(progress, "progress");
+        this.status = Objects.requireNonNull(status, "status");
+        this.message = message;
+    }
+
+    /** Returns an independent snapshot of this session and its current progress. */
+    public synchronized TransferSession snapshot() {
+        return new TransferSession(file, peer, direction, progress.snapshot(), status, message);
     }
 
     public String transferId() { return file.transferId(); }
@@ -33,6 +46,11 @@ public final class TransferSession {
     public Optional<String> message() { return Optional.ofNullable(message); }
 
     public void setStatus(TransferStatus newStatus) { this.status = Objects.requireNonNull(newStatus); }
+
+    /** Sets the failure or rejection reason without changing the transfer status. */
+    public void setMessage(String message) {
+        this.message = message;
+    }
 
     public void fail(String reason) {
         this.message = reason;

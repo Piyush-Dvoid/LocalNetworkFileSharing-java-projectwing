@@ -82,7 +82,9 @@ public interface TransferStore {
      * Removes finished sessions older than the supplied retention duration.
      * Implementations that do not support cleanup remain compatible.
      *
+     * @param retention non-null, non-negative retention duration; zero removes all finished sessions
      * @return number of removed sessions
+     * @throws IllegalArgumentException if {@code retention} is null or negative
      */
     default int removeFinished(Duration retention) {
         if (retention == null || retention.isNegative()) {
