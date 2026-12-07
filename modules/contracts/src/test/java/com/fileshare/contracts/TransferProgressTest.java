@@ -73,16 +73,21 @@ class TransferProgressTest {
     }
 
     @Test
-    void emptyFileIsCompleteOnceStarted() {
+    void emptyFileHasConsistentPreStartAndStartedSemantics() {
         AtomicLong clock = new AtomicLong();
         TransferProgress progress = new TransferProgress(0, clock::get);
 
         assertEquals(0.0, progress.percentage());
+        assertEquals(-1, progress.etaSeconds());
+        assertEquals(0.0, progress.progressSnapshot().percentage());
+        assertEquals(-1, progress.progressSnapshot().etaSeconds());
 
         progress.start();
 
         assertEquals(100.0, progress.percentage());
         assertEquals(0, progress.etaSeconds());
+        assertEquals(100.0, progress.progressSnapshot().percentage());
+        assertEquals(0, progress.progressSnapshot().etaSeconds());
     }
 
     @Test
@@ -190,5 +195,46 @@ class TransferProgressTest {
         progress.add(100);
 
         assertEquals(20.0, progress.bytesPerSecond(), 0.01);
+    }
+
+    @Test
+    void sparseUpdatesDoNotReuseOldSamplesAndRecoverWithFreshData() {
+        AtomicLong clock = new AtomicLong();
+        TransferProgress progress = new TransferProgress(10_000, clock::get);
+
+        progress.start();
+        clock.set(SECOND);
+        progress.add(100);
+
+        clock.set(10 * SECOND);
+        progress.add(100);
+
+        assertEquals(0.0, progress.bytesPerSecond());
+        assertEquals(-1, progress.etaSeconds());
+
+        clock.set(11 * SECOND);
+        progress.add(100);
+
+        assertEquals(100.0, progress.bytesPerSecond(), 0.01);
+        assertTrue(progress.etaSeconds() > 0);
+    }
+
+    @Test
+    void etaRemainsMonotonicAfterMovingAverageSamplesAreEvicted() {
+        AtomicLong clock = new AtomicLong();
+        TransferProgress progress = new TransferProgress(10_000, clock::get);
+
+        progress.start();
+        long previousEta = Long.MAX_VALUE;
+
+        for (int second = 1; second <= 12; second++) {
+            clock.set(second * SECOND);
+            progress.add(100);
+
+            long currentEta = progress.etaSeconds();
+            assertTrue(currentEta <= previousEta,
+                    "ETA increased at second " + second);
+            previousEta = currentEta;
+        }
     }
 }

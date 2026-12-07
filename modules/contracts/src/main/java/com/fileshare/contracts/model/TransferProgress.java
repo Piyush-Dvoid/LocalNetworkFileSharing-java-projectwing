@@ -150,6 +150,10 @@ public class TransferProgress {
     public long etaSeconds() {
         State current = state.get();
 
+        if (totalBytes == 0) {
+            return current.started() ? 0 : -1;
+        }
+
         if (current.transferredBytes() >= totalBytes) {
             return 0;
         }
@@ -173,7 +177,9 @@ public class TransferProgress {
         double speed = calculateSpeed(current, now);
 
         long eta;
-        if (current.transferredBytes() >= totalBytes) {
+        if (totalBytes == 0) {
+            eta = current.started() ? 0 : -1;
+        } else if (current.transferredBytes() >= totalBytes) {
             eta = 0;
         } else if (speed <= 0.0) {
             eta = -1;
@@ -200,18 +206,18 @@ public class TransferProgress {
         }
 
         List<Sample> samples = current.samples();
-        if (samples.isEmpty()) {
-            return 0.0;
-        }
-
         long cutoff = now - WINDOW_NANOS;
-        Sample baseline = samples.get(0);
+        Sample baseline = null;
 
         for (Sample sample : samples) {
-            if (sample.timeNanos() > cutoff) {
+            if (sample.timeNanos() >= cutoff) {
+                baseline = sample;
                 break;
             }
-            baseline = sample;
+        }
+
+        if (baseline == null) {
+            return 0.0;
         }
 
         long elapsed = now - baseline.timeNanos();

@@ -2,7 +2,7 @@ title: [contracts] Review the baseline and agree on shared contracts (class sign
 milestone: 0 - Foundation
 labels: module:contracts|module:docs|difficulty:medium|priority:mvp|help wanted
 ---
-**Module:** `contracts` (M1), `docs` (M8) · **Milestone:** 0 - Foundation · **Difficulty:** medium · **Priority:** MVP  
+**Module:** `contracts` (M1), `docs` (M8) Â· **Milestone:** 0 - Foundation Â· **Difficulty:** medium Â· **Priority:** MVP
 **Suggested branch:** `docs/shared-contracts`
 
 > **Want to work on this?** Comment **"I'll take this"** below and the maintainer will assign it to you. One person per issue; check *Depends on* first. Read `CONTRIBUTING.md` and `docs/adding-a-module.md` before you start.
@@ -36,13 +36,14 @@ Parallel work only works if everyone agrees on the shared contracts first. Every
 - [ ] PR merged into `main` with `Closes #2`, `make check` green (CI), module owner approval, tests added where applicable.
 - [ ] Only your module (and `contracts` if agreed) changed; no imports of other modules.
 
-## Additive contract update — TransferProgress (Issue #31)
+## Additive contract update - TransferProgress (Issue #31)
 
-The shared `TransferProgress` contract has been extended without removing or changing existing callers:
+The shared `TransferProgress` contract has been extended additively without breaking existing callers:
 
-- Moving-average speed uses a five-second window.
-- `etaSeconds()` returns `0` for completed transfers and `-1` when speed is unknown or stalled.
-- `progressSnapshot()` exposes an immutable `ProgressSnapshot` for UI consumers.
+- Moving-average speed uses a five-second window; samples outside the window are excluded from speed calculations.
+- `etaSeconds()` returns `0` for completed transfers and `-1` before start, when speed is unknown, or when the transfer is stalled.
+- Empty-file semantics are explicit: before start, percentage is `0.0%` and ETA is `-1`; after start, percentage is `100.0%` and ETA is `0`.
+- `progressSnapshot()` exposes an immutable `ProgressSnapshot` with percentage, transferred bytes, total bytes, speed, and ETA.
 - Existing `TransferProgress.snapshot()` and `TransferSession.snapshot()` remain available. Progress copies preserve moving-average history.
 - A monotonic `LongSupplier` clock is injectable for deterministic tests and is used by both `start()` and speed calculations.
 
