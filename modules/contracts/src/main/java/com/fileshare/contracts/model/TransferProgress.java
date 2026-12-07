@@ -18,6 +18,17 @@ public class TransferProgress {
         this.totalBytes = totalBytes;
     }
 
+    private TransferProgress(long totalBytes, long transferredBytes, long startNanos) {
+        this.totalBytes = totalBytes;
+        this.transferredBytes.set(transferredBytes);
+        this.startNanos = startNanos;
+    }
+
+    /** Returns an independent copy of the current progress state. */
+    public TransferProgress snapshot() {
+        return new TransferProgress(totalBytes, transferredBytes.get(), startNanos);
+    }
+
     /** Call once when bytes start flowing. */
     public void start() {
         startNanos = System.nanoTime();

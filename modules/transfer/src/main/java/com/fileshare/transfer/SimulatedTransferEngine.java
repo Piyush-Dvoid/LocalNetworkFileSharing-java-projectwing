@@ -73,8 +73,9 @@ public class SimulatedTransferEngine implements TransferEngine {
         store.register(session);
         ApprovalDecision decision = handler.onIncomingRequest(file, from.address());
         if (!decision.accepted()) {
-            session.reject(decision.reason().isBlank() ? "Rejected by user" : decision.reason());
-            store.publish(session);
+            String reason = decision.reason().isBlank() ? "Rejected by user" : decision.reason();
+            session.setMessage(reason);
+            store.transition(session, TransferStatus.REJECTED);
             return session;
         }
         launch(session);
@@ -87,12 +88,12 @@ public class SimulatedTransferEngine implements TransferEngine {
             if (session.status().isTerminal()) {
                 return;
             }
-            session.setStatus(TransferStatus.CANCELLED);
-            Future<?> f = running.remove(transferId);
-            if (f != null) {
-                f.cancel(true);
+            if (store.transition(session, TransferStatus.CANCELLED)) {
+                Future<?> f = running.remove(transferId);
+                if (f != null) {
+                    f.cancel(true);
+                }
             }
-            store.publish(session);
         });
     }
 
@@ -102,9 +103,13 @@ public class SimulatedTransferEngine implements TransferEngine {
 
     private void simulate(TransferSession session) {
         try {
-            transition(session, TransferStatus.CONNECTING);
+            if (!transition(session, TransferStatus.CONNECTING)) {
+                return;
+            }
             pause();
-            transition(session, TransferStatus.RUNNING);
+            if (!transition(session, TransferStatus.RUNNING)) {
+                return;
+            }
             session.progress().start();
             long total = session.file().sizeBytes();
             long chunk = total / STEPS;
@@ -116,7 +121,9 @@ public class SimulatedTransferEngine implements TransferEngine {
                 session.progress().add(i == STEPS ? total - chunk * (STEPS - 1) : chunk);
                 store.publish(session);
             }
-            transition(session, TransferStatus.VERIFYING);
+            if (!transition(session, TransferStatus.VERIFYING)) {
+                return;
+            }
             pause();
             transition(session, TransferStatus.COMPLETED);
         } catch (InterruptedException e) {
@@ -129,11 +136,8 @@ public class SimulatedTransferEngine implements TransferEngine {
         }
     }
 
-    private void transition(TransferSession session, TransferStatus next) {
-        if (!session.status().isTerminal()) {
-            session.setStatus(next);
-            store.publish(session);
-        }
+    private boolean transition(TransferSession session, TransferStatus next) {
+        return store.transition(session, next);
     }
 
     private void pause() throws InterruptedException {
