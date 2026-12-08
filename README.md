@@ -112,7 +112,7 @@ and run `make demo` again. See [docs/adding-a-module.md](docs/adding-a-module.md
 - [Issue overview](docs/ISSUES.md) - all issues by milestone and who should start where
 - [Architecture Overview](docs/architecture.md) - request flow, module map, thread model
 - [Contracts Reference](docs/contracts.md) - every shared type and port interface
-- [Wire protocol (draft)](docs/protocol.md)
+- [Wire protocol (proposed v1)](docs/protocol.md)
 - [How to Add or Implement a Module](docs/adding-a-module.md)
 - [Demo checklist](docs/demo-checklist.md)
 - [Architecture Decision Records](docs/decisions/):
