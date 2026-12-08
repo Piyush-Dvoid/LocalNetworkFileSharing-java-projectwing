@@ -64,8 +64,13 @@ class FileHasherTest {
     void accumulatorSupportsIncrementalUpdatesAndOffsets() {
         FileHasher.Sha256Accumulator accumulator = new FileHasher.Sha256Accumulator();
 
-        byte[] first = "xabcx".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        accumulator.update(first, 1, 3);
+        byte[] first = "xax".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] second = "by".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] third = "cz".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        accumulator.update(first, 1, 1);
+        accumulator.update(second, 0, 1);
+        accumulator.update(third, 0, 1);
 
         assertEquals(
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",

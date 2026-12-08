@@ -39,7 +39,10 @@ public final class FileHasher {
         return accumulator.hexDigest();
     }
 
-    /** Incrementally computes a SHA-256 digest from supplied byte arrays. */
+    /**
+     * Incrementally computes a SHA-256 digest from supplied byte arrays.
+     * This accumulator is not thread-safe; create a separate instance for each transfer.
+     */
     public static final class Sha256Accumulator {
 
         private final MessageDigest digest;
