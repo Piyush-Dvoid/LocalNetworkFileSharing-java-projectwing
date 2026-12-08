@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
@@ -74,7 +75,7 @@ class FileChunkReaderWriterTest {
         byte[] original = {1, 2, 3};
         Files.write(destination, original);
 
-        assertThrows(IOException.class, () -> new FileChunkWriter(destination));
+        assertThrows(FileAlreadyExistsException.class, () -> new FileChunkWriter(destination));
         assertArrayEquals(original, Files.readAllBytes(destination));
     }
 
@@ -138,5 +139,55 @@ class FileChunkReaderWriterTest {
 
         assertTrue(Files.exists(destination));
         assertEquals(0, Files.size(destination));
+    }
+
+    @Test
+    void readerRejectsNegativePositionAndSupportsBeyondEof() throws Exception {
+        Path source = dir.resolve("reader-edge.bin");
+        Files.write(source, new byte[] {1, 2, 3});
+
+        try (FileChunkReader reader = new FileChunkReader(source, 2)) {
+            assertThrows(IllegalArgumentException.class, () -> reader.position(-1));
+
+            reader.position(100);
+            assertEquals(100, reader.position());
+            assertEquals(-1, reader.read(new byte[2]));
+        }
+    }
+
+    @Test
+    void readerOperationsFailAfterClose() throws Exception {
+        Path source = dir.resolve("closed-reader.bin");
+        Files.write(source, new byte[] {1});
+
+        FileChunkReader reader = new FileChunkReader(source, 2);
+        reader.close();
+
+        assertThrows(IOException.class, () -> reader.read(new byte[1]));
+        assertThrows(IOException.class, () -> reader.position());
+    }
+
+    @Test
+    void resourcesAreClosedWhenTransferIsInterrupted() throws Exception {
+        Path source = dir.resolve("interrupted-source.bin");
+        Path destination = dir.resolve("interrupted.part");
+        Files.write(source, new byte[] {1, 2, 3});
+
+        IOException failure = assertThrows(IOException.class, () -> {
+            try (FileChunkReader reader = new FileChunkReader(source, 2);
+                    FileChunkWriter writer = new FileChunkWriter(destination)) {
+                byte[] buffer = new byte[2];
+                int count = reader.read(buffer);
+                writer.write(buffer, 0, count);
+                throw new IOException("Simulated transfer failure");
+            }
+        });
+
+        assertEquals("Simulated transfer failure", failure.getMessage());
+
+        Files.delete(source);
+        Files.delete(destination);
+        assertTrue(Files.notExists(source));
+        assertTrue(Files.notExists(destination));
     }
 }

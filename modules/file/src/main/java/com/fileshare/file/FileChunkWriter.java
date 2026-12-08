@@ -7,8 +7,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 
-/** Writes received chunks into a .part file (receiver side). */
+ /** Writes received chunks into a .part file (receiver side). */
 public class FileChunkWriter implements AutoCloseable {
+
+    private static final int MAX_ZERO_WRITE_ATTEMPTS = 16;
 
     private final FileChannel channel;
     private long bytesWritten;
@@ -32,11 +34,21 @@ public class FileChunkWriter implements AutoCloseable {
         Objects.checkFromIndexSize(offset, length, buffer.length);
 
         ByteBuffer source = ByteBuffer.wrap(buffer, offset, length);
+        int zeroWriteAttempts = 0;
+
         while (source.hasRemaining()) {
             int written = channel.write(source);
+
             if (written == 0) {
+                zeroWriteAttempts++;
+                if (zeroWriteAttempts >= MAX_ZERO_WRITE_ATTEMPTS) {
+                    throw new IOException("File write made no progress after repeated attempts");
+                }
                 Thread.yield();
+                continue;
             }
+
+            zeroWriteAttempts = 0;
             bytesWritten += written;
         }
     }
