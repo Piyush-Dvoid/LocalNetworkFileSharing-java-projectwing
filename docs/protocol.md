@@ -224,9 +224,17 @@ final name.
 
 **CANCEL**
 
-Either participant may cancel an active transfer. The optional `reason`
-describes the cancellation. Cancellation terminates the transfer and the
-connection.
+A `CANCEL` control frame may be sent only while the connection is in a
+control-message phase, not while raw file bytes are being transmitted.
+Sending a framed `CANCEL` during the raw-data phase would corrupt the
+declared file payload.
+
+For MVP cancellation during raw transfer, the initiating participant closes
+the TCP connection to interrupt the transfer. The initiating participant
+records `CANCELLED`; the other participant treats the unexpected disconnect
+as `FAILED`. The receiver deletes the incomplete `.part` file. This
+disconnect-based behavior does not communicate a cancellation reason to the
+remote participant.
 
 **RESUME_REQUEST**
 
@@ -238,8 +246,18 @@ MVP. MVP implementations must not claim to support resumed transfers.
 After `TRANSFER_ACCEPT`, the sender transmits exactly `sizeBytes` raw bytes.
 These bytes are not control frames and are not Java-serialized data.
 
-The receiver must not read more or fewer than the declared number of bytes
-as part of that file payload.
+The sender must flush the raw output after writing the declared number of
+bytes, then write and flush the framed `TRANSFER_COMPLETE` message on the
+same TCP connection. The receiver must read exactly `sizeBytes` raw bytes
+before asking the control decoder to read the next frame. It then expects
+`TRANSFER_COMPLETE`, verifies the received file, and sends the framed
+`HASH_RESULT` response.
+
+The control decoder and raw-data reader must share the same underlying
+TCP input stream. The control decoder must not read ahead into raw file data;
+in particular, independent buffered readers must not be layered over the
+same socket input stream. The output path must preserve the stated write,
+flush, and phase-transition order.
 
 The intended storage lifecycle is:
 
@@ -324,9 +342,9 @@ participant R as Receiver
 S->>R: TRANSFER_REQUEST
 R-->>S: TRANSFER_ACCEPT
 S->>R: Raw file bytes (possibly partial)
-S-->>R: CANCEL (optional reason)
-Note over R: Discard temporary partial file
-Note over S,R: Close connection; mark transfer cancelled
+S-xR: Close TCP connection (sender cancellation)
+Note over S: Mark local transfer CANCELLED
+Note over R: Detect disconnect; delete .part; mark transfer FAILED
 ```
 ### 6.4 Receiver cancels
 
@@ -337,9 +355,9 @@ participant R as Receiver
 S->>R: TRANSFER_REQUEST
 R-->>S: TRANSFER_ACCEPT
 S->>R: Raw file bytes (possibly partial)
-R-->>S: CANCEL (optional reason)
-Note over R: Discard temporary partial file
-Note over S,R: Close connection; mark transfer cancelled
+R-xS: Close TCP connection (receiver cancellation)
+Note over R: Delete .part; mark local transfer CANCELLED
+Note over S: Detect disconnect; mark transfer FAILED
 ```
 ### 6.5 Integrity verification failure
 
@@ -395,8 +413,12 @@ peer.
 | Missing or invalid required field | Throw `ProtocolException`; close connection |
 | Message received in wrong state | Treat as protocol-order violation; close connection |
 | Receiver declines a valid request | Send `TRANSFER_REJECT`; close connection |
-| Peer disconnects during transfer | Fail or cancel transfer; clean temporary data |
-| Hash mismatch | Send `HASH_RESULT(ok=false)` if possible; do not publish final file |
+| Local cancellation during raw transfer | Close connection; initiator records `CANCELLED`, remote peer records `FAILED`; delete incomplete `.part` |
+| Unexpected peer disconnect | Mark `FAILED`; delete incomplete `.part` |
+| Hash mismatch | Send `HASH_RESULT(ok=false)` if possible; mark `FAILED`; do not publish final file |
+| Destination publication failure | Mark `FAILED`; do not report completion; clean temporary data where possible |
+| Unsupported `RESUME_REQUEST` in MVP | Do not resume; close or reject as unsupported; mark `FAILED` |
+| TCP timeout | Mark `FAILED`; close connection and clean incomplete temporary data |
 
 `ProtocolException` is the shared checked exception for malformed, oversized,
 or semantically invalid protocol input. Transport-level I/O failures remain
@@ -408,13 +430,21 @@ The existing `AppConfig` defines discovery and peer timeout settings, but it
 does not currently define TCP connect, control-frame read, or data-read
 inactivity timeout fields.
 
-The earlier draft values of 5 seconds for connect and 30 seconds for control
-and data reads are therefore not established configurable settings.
+Proposed MVP defaults for owner approval:
 
-**OPEN — NETWORK AND TRANSFER OWNERS:** Agree on MVP timeout defaults and
-whether they are configurable. Until agreed, implementations must not claim
-that specific timeout values are part of this specification.
+| Timeout | Proposed default | Meaning |
+|---|---:|---|
+| TCP connect | 5 seconds | Maximum time to establish a peer connection |
+| Control-frame read | 30 seconds | Maximum inactivity while waiting for the next control frame |
+| Data-read inactivity | 30 seconds | Maximum period without receiving file data |
 
+These values are proposals, not yet agreed or implemented settings. The
+network and transfer owners must approve them and confirm configurability
+through `AppConfig` before they become normative.
+
+A timeout marks the transfer `FAILED`, closes the connection, and removes
+incomplete temporary data. `TransferStatus` has no separate `TIMED_OUT`
+state; the failure reason should identify the timeout.
 ## 10. Open decisions before approval
 
 The following decisions require review and agreement:
