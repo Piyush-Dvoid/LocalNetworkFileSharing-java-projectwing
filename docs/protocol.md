@@ -217,10 +217,18 @@ This message does not itself prove that the received file is valid.
 
 **HASH_RESULT**
 
-The receiver reports the integrity verification result. `ok=true` means the
-computed SHA-256 matched the requested digest. `ok=false` means verification
-failed. The receiver must not publish a failed or incomplete file under its
-final name.
+The receiver reports the integrity verification and destination publication
+result. `ok=true` means the computed SHA-256 matched the requested digest and
+the complete file was successfully published at the final destination.
+Matching the hash alone is not sufficient for `ok=true`.
+
+The receiver must verify the complete temporary file before publication. It
+must publish the verified file according to the destination publication
+rules, without overwriting an existing destination. Only after publication
+succeeds may it send `HASH_RESULT(ok=true)`. If verification or publication
+fails, it must not send `ok=true`; it records the transfer as `FAILED` and
+cleans up temporary data where possible. If the connection fails before the
+result can be delivered, the sender must not assume the transfer completed.
 
 **CANCEL**
 
@@ -238,8 +246,11 @@ remote participant.
 
 **RESUME_REQUEST**
 
-This message is reserved for a future resume feature and is not part of the
-MVP. MVP implementations must not claim to support resumed transfers.
+`RESUME_REQUEST` is unsupported in the MVP. When the sender receives this
+message, it must not resume or continue the transfer and must not send a
+success response. It closes the TCP connection. Both participants record the
+transfer as `FAILED`; the receiver removes any incomplete `.part` file.
+Implementations must not interpret connection closure as successful resumption.
 
 ### 4.3 Raw file data
 
@@ -284,15 +295,35 @@ The following is the proposed MVP state sequence:
 | Stage | Sender may send | Receiver may send |
 |---|---|---|
 | Request | `TRANSFER_REQUEST` | wait for request |
-| Decision | wait | `TRANSFER_ACCEPT` or `TRANSFER_REJECT` |
+| Decision pending | wait or `CANCEL` | `TRANSFER_ACCEPT`, `TRANSFER_REJECT`, or `CANCEL` |
 | Data | exactly the declared raw bytes | receive exactly the declared bytes |
-| Completion | `TRANSFER_COMPLETE` | verify integrity |
+| Completion | `TRANSFER_COMPLETE` | verify integrity and publish |
 | Result | wait | `HASH_RESULT` |
 | Terminal | close | close |
 
+A framed `CANCEL` is permitted only during the decision-pending phase, after
+`TRANSFER_REQUEST` and before the receiver sends `TRANSFER_ACCEPT` or
+`TRANSFER_REJECT`. The sender may send it while waiting for the decision.
+The receiver may send it instead of `TRANSFER_ACCEPT` or `TRANSFER_REJECT`.
+A received `CANCEL` in this phase terminates the transfer as `CANCELLED` on
+both participants, and the connection is closed. The receiver removes any
+incomplete temporary file.
+
+Sending `TRANSFER_ACCEPT` or `TRANSFER_REJECT` ends the decision-pending
+phase. If the receiver has already sent either response before receiving a
+sender's `CANCEL`, that `CANCEL` is out of order: the receiver closes the
+connection and records `FAILED`; the sender records its locally initiated
+cancellation as `CANCELLED`.
+
+After `TRANSFER_ACCEPT`, the sender begins the raw-data phase. A framed
+`CANCEL` is not permitted during raw data, completion, or integrity
+verification. Cancellation during these phases is performed by closing the
+TCP connection; the initiating participant records `CANCELLED`, and the
+other participant records `FAILED` on unexpected disconnect.
+
 A message received in a state where it is not permitted is a protocol-order
 violation. The connection is closed and the transfer is failed or cancelled
-as appropriate.
+as specified above.
 
 A `TRANSFER_REJECT` is a valid application-level response to a request.
 Malformed messages and invalid message ordering are protocol errors, not
@@ -319,6 +350,7 @@ R-->>S: TRANSFER_ACCEPT
 S->>R: Raw file bytes (exactly sizeBytes)
 S->>R: TRANSFER_COMPLETE
 Note over R: Calculate and compare SHA-256
+Note over R: Publish verified file at final destination
 R-->>S: HASH_RESULT (ok=true, calculatedSha256)
 Note over S,R: Close connection
 ```
@@ -412,12 +444,12 @@ peer.
 | Duplicate field key or malformed payload | Throw `ProtocolException`; close connection |
 | Missing or invalid required field | Throw `ProtocolException`; close connection |
 | Message received in wrong state | Treat as protocol-order violation; close connection |
-| Receiver declines a valid request | Send `TRANSFER_REJECT`; close connection |
+| Receiver declines a valid request | Send `TRANSFER_REJECT`; both participants record `REJECTED`; close connection; remove incomplete `.part` if present |
 | Local cancellation during raw transfer | Close connection; initiator records `CANCELLED`, remote peer records `FAILED`; delete incomplete `.part` |
 | Unexpected peer disconnect | Mark `FAILED`; delete incomplete `.part` |
-| Hash mismatch | Send `HASH_RESULT(ok=false)` if possible; mark `FAILED`; do not publish final file |
-| Destination publication failure | Mark `FAILED`; do not report completion; clean temporary data where possible |
-| Unsupported `RESUME_REQUEST` in MVP | Do not resume; close or reject as unsupported; mark `FAILED` |
+| Hash mismatch | Send `HASH_RESULT(ok=false)` if possible; receiver records `FAILED`; sender records `FAILED` on the failure result or unexpected disconnect; do not publish final file; remove incomplete `.part` |
+| Destination publication failure | Receiver records `FAILED`; do not send `HASH_RESULT(ok=true)`; sender records `FAILED` on unexpected disconnect; clean temporary data where possible |
+| Unsupported `RESUME_REQUEST` in MVP | Do not resume or send a success response; close connection; both participants record `FAILED`; remove incomplete `.part` |
 | TCP timeout | Mark `FAILED`; close connection and clean incomplete temporary data |
 
 `ProtocolException` is the shared checked exception for malformed, oversized,
@@ -437,14 +469,32 @@ Proposed MVP defaults for owner approval:
 | TCP connect | 5 seconds | Maximum time to establish a peer connection |
 | Control-frame read | 30 seconds | Maximum inactivity while waiting for the next control frame |
 | Data-read inactivity | 30 seconds | Maximum period without receiving file data |
+| User acceptance | 60 seconds | Maximum time allowed for the receiver to accept or reject a request |
+| Integrity verification | 120 seconds | Maximum time allowed to verify the completed temporary file |
+| Socket write inactivity | 30 seconds | Maximum time a socket write may remain blocked without progress |
+
+If the user acceptance deadline expires, the receiver sends
+`TRANSFER_REJECT` with an acceptance-timeout reason if the connection is
+usable, then closes the connection. Both participants record `REJECTED`.
+If the connection is no longer usable, both record `FAILED`.
+
+If integrity verification exceeds its deadline, the receiver records
+`FAILED`, does not publish the file, and removes temporary data where
+possible. It sends `HASH_RESULT(ok=false)` only if the connection is usable.
+
+A socket write that makes no progress within its deadline is treated as a
+transport timeout. The connection is closed, the transfer is marked
+`FAILED`, and incomplete temporary data is removed where possible. The
+transport implementation must enforce a write deadline; a read timeout
+alone does not bound blocked writes.
 
 These values are proposals, not yet agreed or implemented settings. The
 network and transfer owners must approve them and confirm configurability
 through `AppConfig` before they become normative.
 
-A timeout marks the transfer `FAILED`, closes the connection, and removes
-incomplete temporary data. `TransferStatus` has no separate `TIMED_OUT`
-state; the failure reason should identify the timeout.
+Any timeout that fails an active transfer marks it `FAILED`, closes the
+connection, and removes incomplete temporary data. `TransferStatus` has no
+separate `TIMED_OUT` state; the failure reason should identify the timeout.
 ## 10. Open decisions before approval
 
 The following decisions require review and agreement:
@@ -455,11 +505,11 @@ The following decisions require review and agreement:
 4. Confirm deterministic TCP field ordering and duplicate-key rejection.
 5. Confirm the exact physical separation or multiplexing of control frames
    and raw file data on TCP.
-6. Confirm cancellation behavior in both directions and temporary-file cleanup.
+6. Confirm terminal statuses and temporary-file cleanup for cancellation, rejection, acceptance timeout, integrity timeout, and integrity failure.
 7. Confirm whether `HASH_RESULT` always includes `calculatedSha256`, including
    on failure.
-8. Confirm MVP timeout values and configurability.
-9. Confirm that `RESUME_REQUEST` is excluded from MVP.
+8. Approve TCP connect, control-frame read, data-read inactivity, user acceptance, integrity verification, and socket-write timeout values, including configurability through `AppConfig`.
+9. Approve the deterministic MVP behavior for unsupported `RESUME_REQUEST`: close the connection, mark both participants `FAILED`, and remove incomplete temporary data.
 10. Confirm that protocol version negotiation is deferred.
 
 ## 11. Approval and change policy
