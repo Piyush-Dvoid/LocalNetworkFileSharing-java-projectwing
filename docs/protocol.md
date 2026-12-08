@@ -166,7 +166,7 @@ listed for a message are forbidden.
 | `TRANSFER_ACCEPT` | receiver -> sender | none | none |
 | `TRANSFER_REJECT` | receiver -> sender | `reason` | none |
 | `TRANSFER_COMPLETE` | sender -> receiver | none | none |
-| `HASH_RESULT` | receiver -> sender | `ok`, `calculatedSha256` | none |
+| `HASH_RESULT` | receiver -> sender | `ok` | `calculatedSha256` (required when `ok=true`; optional when `ok=false`) |
 | `CANCEL` | either direction | none | `reason` |
 | `RESUME_REQUEST` | receiver -> sender | `offset` | none |
 
@@ -180,7 +180,7 @@ listed for a message are forbidden.
 | `sha256` | String | Exactly 64 lowercase hexadecimal characters |
 | `reason` | String | Human-readable rejection or cancellation reason |
 | `ok` | String | Exactly `true` or `false` |
-| `calculatedSha256` | String | Proposed: always present; exactly 64 lowercase hexadecimal characters |
+| `calculatedSha256` | String | Required when `ok=true`; optional when `ok=false`; when present, exactly 64 lowercase hexadecimal characters |
 | `offset` | Base-10 integer string | Non-negative byte offset; reserved for resume support |
 
 For `sizeBytes` and `offset`, decimal values MUST use ASCII digits in canonical form: `0` or `[1-9][0-9]*`. Reject signs, whitespace, leading zeros, and values greater than `9223372036854775807` (`Long.MAX_VALUE`). `sizeBytes` may be zero.
@@ -225,10 +225,16 @@ Matching the hash alone is not sufficient for `ok=true`.
 The receiver must verify the complete temporary file before publication. It
 must publish the verified file according to the destination publication
 rules, without overwriting an existing destination. Only after publication
-succeeds may it send `HASH_RESULT(ok=true)`. If verification or publication
-fails, it must not send `ok=true`; it records the transfer as `FAILED` and
-cleans up temporary data where possible. If the connection fails before the
-result can be delivered, the sender must not assume the transfer completed.
+succeeds may it send `HASH_RESULT(ok=true)`, which MUST include
+`calculatedSha256`. If verification or publication fails, it must not send
+`ok=true`; it records the transfer as `FAILED` and cleans up temporary data
+where possible. It sends `HASH_RESULT(ok=false)` when the connection remains
+usable. The failure result MUST include `calculatedSha256` if the digest was
+calculated; otherwise, the field MUST be omitted. In particular, if integrity
+verification times out before the digest is available, the receiver sends
+`HASH_RESULT(ok=false)` without `calculatedSha256` if the connection remains
+usable; otherwise, it closes the connection without a result. In either case,
+the sender records the transfer as `FAILED` and must not assume completion.
 
 **CANCEL**
 
@@ -406,6 +412,25 @@ R-->>S: HASH_RESULT (ok=false, calculatedSha256)
 Note over R: Do not publish the final file; discard temporary file
 Note over S,R: Transfer fails; close connection
 ```
+### 6.6 Integrity verification timeout
+
+```mermaid
+sequenceDiagram
+participant S as Sender
+participant R as Receiver
+S->>R: TRANSFER_REQUEST
+R-->>S: TRANSFER_ACCEPT
+S->>R: Raw file bytes
+S->>R: TRANSFER_COMPLETE
+Note over R: Integrity verification exceeds 120-second deadline
+Note over R: Mark FAILED; do not publish; remove temporary data
+alt Connection remains usable
+R-->>S: HASH_RESULT (ok=false; calculatedSha256 omitted if unavailable)
+else Connection unusable
+R-xS: Close TCP connection without HASH_RESULT
+end
+Note over S: Mark transfer FAILED
+```
 ## 7. Receiver validation
 
 Before sending `TRANSFER_ACCEPT`, the receiver must validate:
@@ -448,6 +473,7 @@ peer.
 | Local cancellation during raw transfer | Close connection; initiator records `CANCELLED`, remote peer records `FAILED`; delete incomplete `.part` |
 | Unexpected peer disconnect | Mark `FAILED`; delete incomplete `.part` |
 | Hash mismatch | Send `HASH_RESULT(ok=false)` if possible; receiver records `FAILED`; sender records `FAILED` on the failure result or unexpected disconnect; do not publish final file; remove incomplete `.part` |
+| Integrity verification timeout | Receiver records `FAILED`; do not publish; remove temporary data where possible; send `HASH_RESULT(ok=false)` without `calculatedSha256` if unavailable and connection remains usable, otherwise close without a result; sender records `FAILED` |
 | Destination publication failure | Receiver records `FAILED`; do not send `HASH_RESULT(ok=true)`; sender records `FAILED` on unexpected disconnect; clean temporary data where possible |
 | Unsupported `RESUME_REQUEST` in MVP | Do not resume or send a success response; close connection; both participants record `FAILED`; remove incomplete `.part` |
 | TCP timeout | Mark `FAILED`; close connection and clean incomplete temporary data |
@@ -473,14 +499,33 @@ Proposed MVP defaults for owner approval:
 | Integrity verification | 120 seconds | Maximum time allowed to verify the completed temporary file |
 | Socket write inactivity | 30 seconds | Maximum time a socket write may remain blocked without progress |
 
-If the user acceptance deadline expires, the receiver sends
-`TRANSFER_REJECT` with an acceptance-timeout reason if the connection is
+Timeout precedence is phase-specific:
+
+- The 30-second control-frame read inactivity timeout applies only while a
+  control frame is expected and no longer phase-specific deadline governs
+  that wait.
+- During receiver user-decision time, the 60-second user acceptance deadline
+  governs the sender's wait for `TRANSFER_ACCEPT` or `TRANSFER_REJECT`.
+  The generic 30-second control-frame read timeout MUST NOT terminate this
+  acceptance wait early.
+- During integrity verification, the receiver performs local verification
+  and publication; no control-frame read is pending. The sender's wait for
+  `HASH_RESULT` is governed by the 120-second integrity verification deadline,
+  not the generic 30-second control-frame read timeout.
+- The 30-second data-read inactivity timeout applies only while receiving raw
+  file bytes. It does not replace the overall phase deadlines above.
+
+If the 60-second user acceptance deadline expires, the receiver sends
+`TRANSFER_REJECT` with an acceptance-timeout reason if the connection remains
 usable, then closes the connection. Both participants record `REJECTED`.
 If the connection is no longer usable, both record `FAILED`.
 
-If integrity verification exceeds its deadline, the receiver records
-`FAILED`, does not publish the file, and removes temporary data where
-possible. It sends `HASH_RESULT(ok=false)` only if the connection is usable.
+If the 120-second integrity verification deadline expires, the receiver
+records `FAILED`, does not publish the file, and removes temporary data where
+possible. It sends `HASH_RESULT(ok=false)` without `calculatedSha256` if the
+digest is not available and the connection remains usable; otherwise, it
+closes the connection without a result. The sender records `FAILED` in either
+case.
 
 A socket write that makes no progress within its deadline is treated as a
 transport timeout. The connection is closed, the transfer is marked
@@ -506,8 +551,7 @@ The following decisions require review and agreement:
 5. Confirm the exact physical separation or multiplexing of control frames
    and raw file data on TCP.
 6. Confirm terminal statuses and temporary-file cleanup for cancellation, rejection, acceptance timeout, integrity timeout, and integrity failure.
-7. Confirm whether `HASH_RESULT` always includes `calculatedSha256`, including
-   on failure.
+7. Confirm the proposed `HASH_RESULT` rule: `calculatedSha256` is required on success and optional on failure, including when verification times out before the digest is available.
 8. Approve TCP connect, control-frame read, data-read inactivity, user acceptance, integrity verification, and socket-write timeout values, including configurability through `AppConfig`.
 9. Approve the deterministic MVP behavior for unsupported `RESUME_REQUEST`: close the connection, mark both participants `FAILED`, and remove incomplete temporary data.
 10. Confirm that protocol version negotiation is deferred.
