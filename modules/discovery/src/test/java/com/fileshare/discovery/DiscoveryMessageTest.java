@@ -1,5 +1,6 @@
 package com.fileshare.discovery;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,11 +15,17 @@ class DiscoveryMessageTest {
     @Test
     void encodeAndDecodeRoundTrip() {
         DiscoveryMessage original = new DiscoveryMessage(
-                DiscoveryMessage.Type.DISCOVER,
-                "device-123",
-                "My Laptop",
-                37021);
+                DiscoveryMessage.Type.DISCOVER, "device-123", "My Laptop", 37021);
+        byte[] encoded = original.encode();
 
+        assertEquals(Optional.of(original),
+                DiscoveryMessage.decode(encoded, encoded.length));
+    }
+
+    @Test
+    void discoverResponseRoundTrips() {
+        DiscoveryMessage original = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER_RESPONSE, "device-456", "Desktop", 65535);
         byte[] encoded = original.encode();
 
         assertEquals(Optional.of(original),
@@ -45,15 +52,10 @@ class DiscoveryMessageTest {
 
     @Test
     void rejectsOversizedDeviceName() {
-        String oversizedName = "A".repeat(65);
-
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalArgumentException.class,
                 () -> new DiscoveryMessage(
-                        DiscoveryMessage.Type.DISCOVER,
-                        "device-123",
-                        oversizedName,
-                        37021));
+                        DiscoveryMessage.Type.DISCOVER, "device-123", "A".repeat(65), 37021));
     }
 
     @Test
@@ -93,5 +95,108 @@ class DiscoveryMessageTest {
 
             assertNotNull(result);
         }
+    }
+
+    @Test
+    void rejectsUnknownMessageId() {
+        byte[] packet = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER, "device-123", "Laptop", 37021).encode();
+        packet[9] = 2;
+
+        assertTrue(DiscoveryMessage.decode(packet, packet.length).isEmpty());
+    }
+
+    @Test
+    void acceptsBoundaryTcpPorts() {
+        for (int port : new int[] {1, 65535}) {
+            DiscoveryMessage message = new DiscoveryMessage(
+                    DiscoveryMessage.Type.DISCOVER, "device-123", "Laptop", port);
+            byte[] encoded = message.encode();
+
+            assertEquals(Optional.of(message),
+                    DiscoveryMessage.decode(encoded, encoded.length));
+        }
+    }
+
+    @Test
+    void rejectsInvalidTcpPorts() {
+        for (int port : new int[] {0, -1, 65536}) {
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    IllegalArgumentException.class,
+                    () -> new DiscoveryMessage(
+                            DiscoveryMessage.Type.DISCOVER, "device-123", "Laptop", port));
+        }
+    }
+
+    @Test
+    void rejectsNullAndBlankFields() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new DiscoveryMessage(null, "device-123", "Laptop", 37021));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new DiscoveryMessage(
+                        DiscoveryMessage.Type.DISCOVER, null, "Laptop", 37021));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new DiscoveryMessage(
+                        DiscoveryMessage.Type.DISCOVER, " ", "Laptop", 37021));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new DiscoveryMessage(
+                        DiscoveryMessage.Type.DISCOVER, "device-123", null, 37021));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new DiscoveryMessage(
+                        DiscoveryMessage.Type.DISCOVER, "device-123", " ", 37021));
+    }
+
+    @Test
+    void unicodeDeviceNameRoundTrips() {
+        DiscoveryMessage original = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER,
+                "device-123",
+                "\u6771\u4EAC\uD83D\uDCBB",
+                37021);
+        byte[] encoded = original.encode();
+
+        assertEquals(Optional.of(original),
+                DiscoveryMessage.decode(encoded, encoded.length));
+    }
+
+    @Test
+    void acceptsPacketAtMaximumSize() {
+        DiscoveryMessage message = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER, "D".repeat(493), "N", 37021);
+        byte[] encoded = message.encode();
+
+        assertEquals(DiscoveryMessage.MAX_PACKET_SIZE, encoded.length);
+        assertEquals(Optional.of(message),
+                DiscoveryMessage.decode(encoded, encoded.length));
+    }
+
+    @Test
+    void rejectsPacketAboveMaximumSize() {
+        DiscoveryMessage message = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER, "D".repeat(494), "N", 37021);
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, message::encode);
+    }
+
+    @Test
+    void encodingMatchesExpectedWireBytes() {
+        DiscoveryMessage message = new DiscoveryMessage(
+                DiscoveryMessage.Type.DISCOVER, "id", "PC", 37021);
+
+        byte[] expected = {
+                0, 7, 'F', 'S', 'H', 'A', 'R', 'E', '1',
+                0,
+                0, 2, 'i', 'd',
+                0, 2, 'P', 'C',
+                0, 0, (byte) 0x90, (byte) 0x9D
+        };
+
+        assertArrayEquals(expected, message.encode());
     }
 }
