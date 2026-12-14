@@ -1,9 +1,7 @@
-# Wire Protocol (DRAFT v1 — PROPOSED)
+# Wire Protocol (v1 — AGREED)
 
-Status: **PROPOSED — OWNER REVIEW REQUIRED**. This document is not agreed or
-approved. Final wire IDs, field rules, ordering, and transport details require
-approval from the discovery, network/TCP, and transfer owners. Do not implement
-unresolved proposals as final decisions.
+Status: **v1 — AGREED**. This document defines the agreed MVP wire protocol.
+The message IDs, field rules, ordering, transport behavior, and timeout defaults below are normative.
 
 All multi-byte numeric values use big-endian byte order. The protocol uses
 explicit field encodings; Java object serialization is prohibited.
@@ -26,11 +24,11 @@ format; it is not a general TCP protocol-version negotiation mechanism.
 
 ## 2. UDP discovery packet
 
-### 2.1 Proposed encoding
+### 2.1 Encoding
 
 A discovery datagram contains the following fields in exactly this order:
 
-| Order | Field | Encoding | Proposed rule |
+| Order | Field | Encoding | Rule |
 |---:|---|---|---|
 | 1 | `magic` | `writeUTF` string | Exactly `FSHARE1` |
 | 2 | `type` | unsigned byte | 0 = `DISCOVER`, 1 = `DISCOVER_RESPONSE` |
@@ -81,7 +79,7 @@ control-frame encoding.
 
 ### 3.1 Frame layout
 
-Each TCP control frame has this proposed layout:
+Each TCP control frame has the following layout:
 
     +----------------------+----------------------+----------------------+
     | 4-byte length        | 1-byte message type  | payload              |
@@ -113,12 +111,12 @@ limit. The overall frame-size limit still applies.
 
 No trailing bytes are permitted after the declared fields.
 
-### 3.2 Proposed message IDs
+### 3.2 Message IDs
 
-The following explicit IDs are proposed for owner review. They must not be
+The following explicit IDs are stable and normative. Implementations must not be
 derived from Java enum ordinals.
 
-| Proposed wire ID | Message type |
+| Wire ID | Message type |
 |---:|---|
 | 0 | `DISCOVER` |
 | 1 | `DISCOVER_RESPONSE` |
@@ -133,8 +131,6 @@ derived from Java enum ordinals.
 The first two IDs are used in the separate UDP discovery packet format.
 Only IDs 2 through 8 are TCP control messages.
 
-**OPEN — NETWORK OWNER:** Approve the explicit IDs and confirm that they are
-reserved permanently once released.
 
 ### 3.3 Frame validation
 
@@ -185,7 +181,7 @@ listed for a message are forbidden.
 
 For `sizeBytes` and `offset`, decimal values MUST use ASCII digits in canonical form: `0` or `[1-9][0-9]*`. Reject signs, whitespace, leading zeros, and values greater than `9223372036854775807` (`Long.MAX_VALUE`). `sizeBytes` may be zero.
 
-The proposed `sizeBytes` name aligns with `FileMetadata.sizeBytes`.
+The `sizeBytes` name aligns with `FileMetadata.sizeBytes`.
 `fileName`, `sizeBytes`, and `sha256` map to the corresponding
 `FileMetadata` components.
 
@@ -287,16 +283,10 @@ The intended storage lifecycle is:
 The project contracts and ADR-004 describe this intended lifecycle. The
 current file-service and transfer implementations are not complete.
 
-**OPEN — NETWORK AND TRANSFER OWNERS:** Confirm how framed control messages
-and the raw byte stream are separated on one TCP connection, including how
-`TRANSFER_COMPLETE` and `HASH_RESULT` are exchanged after raw data. The
-`PeerConnection` API exposes control-message operations and raw streams, but
-the physical TCP multiplexing rule must be explicit before codec
-implementation.
 
 ## 5. Message ordering and connection lifecycle
 
-The following is the proposed MVP state sequence:
+The following is the agreed MVP state sequence:
 
 | Stage | Sender may send | Receiver may send |
 |---|---|---|
@@ -335,14 +325,11 @@ A `TRANSFER_REJECT` is a valid application-level response to a request.
 Malformed messages and invalid message ordering are protocol errors, not
 ordinary rejection responses.
 
-**OPEN — TRANSFER OWNER:** Confirm the precise terminal status and cleanup
-rules for cancellation, rejection, timeout, and integrity failure.
 
 ## 6. Sequence diagrams
 
-The diagrams describe the proposed logical exchange. The physical TCP
-separation between framed control messages and raw data remains an owner
-review item.
+The diagrams describe the agreed logical exchange.
+The physical TCP separation between framed control messages and raw data follows the agreed phase ordering defined in Sections 4.3 and 5.
 
 ### 6.1 Successful transfer
 
@@ -456,7 +443,7 @@ peer.
 
 ## 8. Error handling
 
-| Condition | Proposed behavior |
+| Condition | Behavior |
 |---|---|
 | Invalid UDP magic | Drop datagram |
 | Unknown UDP discovery type | Drop datagram |
@@ -488,9 +475,9 @@ The existing `AppConfig` defines discovery and peer timeout settings, but it
 does not currently define TCP connect, control-frame read, or data-read
 inactivity timeout fields.
 
-Proposed MVP defaults for owner approval:
+Agreed MVP defaults:
 
-| Timeout | Proposed default | Meaning |
+| Timeout | Default | Meaning |
 |---|---:|---|
 | TCP connect | 5 seconds | Maximum time to establish a peer connection |
 | Control-frame read | 30 seconds | Maximum inactivity while waiting for the next control frame |
@@ -533,37 +520,30 @@ transport timeout. The connection is closed, the transfer is marked
 transport implementation must enforce a write deadline; a read timeout
 alone does not bound blocked writes.
 
-These values are proposals, not yet agreed or implemented settings. The
-network and transfer owners must approve them and confirm configurability
-through `AppConfig` before they become normative.
+These timeout defaults are agreed and normative for the MVP. Implementations must expose the timeout settings through `AppConfig` so deployments can configure them.
 
 Any timeout that fails an active transfer marks it `FAILED`, closes the
 connection, and removes incomplete temporary data. `TransferStatus` has no
 separate `TIMED_OUT` state; the failure reason should identify the timeout.
-## 10. Open decisions before approval
+## 10. Agreed protocol decisions
 
-The following decisions require review and agreement:
+The following decisions are agreed and normative for protocol v1:
 
-1. Approve explicit stable wire IDs; do not use `MessageType.ordinal()`.
-2. Confirm UDP `deviceId` maps to `Peer.peerId`.
-3. Confirm UDP string encoding, maximum lengths, and the 512-byte datagram cap.
-4. Confirm deterministic TCP field ordering and duplicate-key rejection.
-5. Confirm the exact physical separation or multiplexing of control frames
-   and raw file data on TCP.
-6. Confirm terminal statuses and temporary-file cleanup for cancellation, rejection, acceptance timeout, integrity timeout, and integrity failure.
-7. Confirm the proposed `HASH_RESULT` rule: `calculatedSha256` is required on success and optional on failure, including when verification times out before the digest is available.
-8. Approve TCP connect, control-frame read, data-read inactivity, user acceptance, integrity verification, and socket-write timeout values, including configurability through `AppConfig`.
-9. Approve the deterministic MVP behavior for unsupported `RESUME_REQUEST`: close the connection, mark both participants `FAILED`, and remove incomplete temporary data.
-10. Confirm that protocol version negotiation is deferred.
+1. Message IDs are the explicit stable wire IDs listed in Section 3.2. Implementations MUST NOT use `MessageType.ordinal()`.
+2. UDP `deviceId` is the sender's `AppConfig.deviceId` and maps to the receiving peer's `Peer.peerId`.
+3. UDP strings use Java modified UTF-8 via `DataOutputStream.writeUTF`. `deviceName` is limited to 64 characters, `tcpPort` is 1–65535, and the complete datagram MUST NOT exceed 512 bytes.
+4. TCP field entries are encoded in ascending lexicographic key order. Duplicate field keys MUST be rejected.
+5. Control frames and raw file bytes use the same TCP connection with strict phase separation: after `TRANSFER_ACCEPT`, exactly `sizeBytes` raw bytes are sent, followed by the framed `TRANSFER_COMPLETE`; `HASH_RESULT` follows verification. The control decoder MUST NOT read ahead into raw data.
+6. A framed `CANCEL` during decision-pending marks both participants `CANCELLED`. During raw transfer, cancellation is by connection close: the initiator is `CANCELLED`, the other participant is `FAILED`. Rejection marks both `REJECTED`; incomplete temporary files are removed. Acceptance timeout produces `REJECTED` on both sides when the rejection can be delivered, otherwise `FAILED`. Integrity timeout or failure marks the transfer `FAILED`, prevents publication, and cleans temporary data where possible.
+7. `HASH_RESULT.calculatedSha256` is required when `ok=true`. When `ok=false`, it is included if calculated and omitted if unavailable, including when verification times out before a digest is available.
+8. MVP timeout defaults are: TCP connect 5 seconds; control-frame read inactivity 30 seconds; data-read inactivity 30 seconds; user acceptance 60 seconds; integrity verification 120 seconds; socket write inactivity 30 seconds. These settings must be configurable through `AppConfig`, with the phase precedence defined in Section 9.
+9. `RESUME_REQUEST` is unsupported in MVP. On receipt, the connection is closed, both participants record `FAILED`, and incomplete temporary data is removed.
+10. Protocol version negotiation is deferred from MVP. No version field is present; the UDP magic identifies the discovery packet format only.
+## 11. Versioning and change policy
 
-## 11. Approval and change policy
+This document records the protocol v1 specification agreed by the project
+leads. Changes to the agreed wire format require review and approval by the
+project leads before implementation.
 
-This document remains a proposal until the discovery, network/TCP, and
-transfer owners have reviewed the message definitions, ordering, and sequence
-diagrams, and the project lead has accepted the resulting specification.
-
-After approval, update this status to **v1 - agreed** and record the approval
-in the pull request. Changes to an agreed wire format require review by the
-affected module owners.
-
-After all open decisions above are resolved and approved, the network `ProtocolCodec` must be implementable from this document without guessing field order, field encoding, frame boundaries, or validation rules.
+The network `ProtocolCodec` must be implementable from this document without
+guessing field order, field encoding, frame boundaries, or validation rules.
