@@ -328,9 +328,8 @@ ordinary rejection responses.
 
 ## 6. Sequence diagrams
 
-The diagrams describe the agreed logical exchange. The physical TCP
-separation between framed control messages and raw data remains an owner
-review item.
+The diagrams describe the agreed logical exchange.
+The physical TCP separation between framed control messages and raw data follows the agreed phase ordering defined in Sections 4.3 and 5.
 
 ### 6.1 Successful transfer
 
