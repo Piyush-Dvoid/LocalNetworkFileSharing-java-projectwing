@@ -2,6 +2,7 @@ package com.fileshare.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,10 +15,13 @@ import com.fileshare.contracts.model.TransferSession;
 import com.fileshare.contracts.model.TransferStatus;
 import com.fileshare.contracts.protocol.MessageType;
 import com.fileshare.contracts.protocol.ProtocolMessage;
+import com.fileshare.contracts.registry.BackendContext;
 import java.net.InetAddress;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
 class ModelTest {
@@ -42,12 +46,62 @@ class ModelTest {
     }
 
     @Test
-    void progressTracksPercentage() {
+    void peerRejectsNullFields() throws Exception {
+        InetAddress ip = InetAddress.getByName("192.168.1.5");
+
+        assertThrows(NullPointerException.class,
+                () -> new Peer(null, "name", ip, 37021, Instant.EPOCH, PeerStatus.ONLINE));
+        assertThrows(NullPointerException.class,
+                () -> new Peer("id", null, ip, 37021, Instant.EPOCH, PeerStatus.ONLINE));
+        assertThrows(NullPointerException.class,
+                () -> new Peer("id", "name", null, 37021, Instant.EPOCH, PeerStatus.ONLINE));
+        assertThrows(NullPointerException.class,
+                () -> new Peer("id", "name", ip, 37021, null, PeerStatus.ONLINE));
+        assertThrows(NullPointerException.class,
+                () -> new Peer("id", "name", ip, 37021, Instant.EPOCH, null));
+    }
+
+    @Test
+    void peerWithLastSeenDoesNotMutateOriginal() throws Exception {
+        InetAddress ip = InetAddress.getByName("192.168.1.5");
+        Peer original = new Peer("id", "name", ip, 37021, Instant.EPOCH, PeerStatus.ONLINE);
+        Instant updatedTime = Instant.parse("2026-12-22T10:00:00Z");
+
+        Peer updated = original.withLastSeen(updatedTime);
+
+        assertNotSame(original, updated);
+        assertEquals(Instant.EPOCH, original.lastSeen());
+        assertEquals(updatedTime, updated.lastSeen());
+        assertEquals(original.peerId(), updated.peerId());
+        assertEquals(original.status(), updated.status());
+    }
+
+    @Test
+    void peerAcceptsPortBoundaries() throws Exception {
+        InetAddress ip = InetAddress.getByName("192.168.1.5");
+        assertEquals(1, new Peer("id", "name", ip, 1, Instant.EPOCH, PeerStatus.ONLINE).tcpPort());
+        assertEquals(65535, new Peer("id", "name", ip, 65535, Instant.EPOCH, PeerStatus.ONLINE).tcpPort());
+        assertThrows(IllegalArgumentException.class,
+                () -> new Peer("id", "name", ip, 65536, Instant.EPOCH, PeerStatus.ONLINE));
+    }
+
+    @Test
+    void progressTracksPercentageAndPublicCounters() {
         TransferProgress p = new TransferProgress(200);
+
+        assertEquals(200, p.totalBytes());
+        assertEquals(0, p.transferredBytes());
+        assertEquals(0.0, p.bytesPerSecond());
+
         p.start();
         p.add(50);
+        assertEquals(50, p.transferredBytes());
+        assertTrue(Double.isFinite(p.bytesPerSecond()));
+        assertTrue(p.bytesPerSecond() >= 0.0);
         assertEquals(25.0, p.percentage(), 0.001);
+
         p.add(150);
+        assertEquals(200, p.transferredBytes());
         assertEquals(100.0, p.percentage(), 0.001);
     }
 
@@ -71,11 +125,88 @@ class ModelTest {
     }
 
     @Test
+    void sessionRejectStoresReasonAndStatus() {
+        TransferSession session = new TransferSession(
+                new FileMetadata("id", "a.txt", 1, HASH), null, TransferDirection.UPLOAD);
+
+        session.reject("Receiver declined");
+
+        assertEquals(TransferStatus.REJECTED, session.status());
+        assertEquals("Receiver declined", session.message().orElseThrow());
+        assertTrue(session.status().isTerminal());
+    }
+
+    @Test
+    void sessionStatusIsVisibleAfterCrossThreadUpdate() {
+        TransferSession session = new TransferSession(
+                new FileMetadata("id", "a.txt", 1, HASH), null, TransferDirection.UPLOAD);
+
+        CompletableFuture.runAsync(() -> session.setStatus(TransferStatus.RUNNING)).join();
+
+        assertEquals(TransferStatus.RUNNING, session.status());
+    }
+
+    @Test
+    void everyTransferStatusHasCorrectTerminalValue() {
+        for (TransferStatus status : TransferStatus.values()) {
+            boolean expected = status == TransferStatus.COMPLETED
+                    || status == TransferStatus.FAILED
+                    || status == TransferStatus.CANCELLED
+                    || status == TransferStatus.REJECTED;
+            assertEquals(expected, status.isTerminal(), status.name());
+        }
+    }
+
+    @Test
     void protocolMessageFieldsAreImmutable() {
         Map<String, String> fields = new HashMap<>(Map.of("k", "v"));
         ProtocolMessage m = new ProtocolMessage(MessageType.CANCEL, "t", fields);
         fields.put("x", "y");
         assertEquals(1, m.fields().size());
         assertThrows(UnsupportedOperationException.class, () -> m.fields().put("a", "b"));
+    }
+
+    @Test
+    void protocolMessageHandlesNullFields() {
+        ProtocolMessage message = new ProtocolMessage(MessageType.CANCEL, "t", null);
+        assertTrue(message.fields().isEmpty());
+    }
+
+    @Test
+    void protocolMessageFactoryCreatesEmptyFields() {
+        ProtocolMessage message = ProtocolMessage.of(MessageType.CANCEL, "transfer-1");
+
+        assertEquals(MessageType.CANCEL, message.type());
+        assertEquals("transfer-1", message.transferId());
+        assertTrue(message.fields().isEmpty());
+    }
+
+    @Test
+    void backendContextIntOptionHandlesMissingBlankAndValidValues() {
+        Properties options = new Properties();
+        options.setProperty("valid", " 42 ");
+        options.setProperty("blank", "   ");
+
+        BackendContext context = new BackendContext(null, null, null, null, null, null, options);
+
+        assertEquals(10, context.intOption("missing", 10));
+        assertEquals(20, context.intOption("blank", 20));
+        assertEquals(42, context.intOption("valid", 10));
+    }
+
+    @Test
+    void backendContextIntOptionHandlesNullOptions() {
+        BackendContext context = new BackendContext(null, null, null, null, null, null, null);
+        assertEquals(15, context.intOption("missing", 15));
+    }
+
+    @Test
+    void backendContextIntOptionRejectsInvalidNumber() {
+        Properties options = new Properties();
+        options.setProperty("invalid", "not-a-number");
+
+        BackendContext context = new BackendContext(null, null, null, null, null, null, options);
+
+        assertThrows(NumberFormatException.class, () -> context.intOption("invalid", 10));
     }
 }
