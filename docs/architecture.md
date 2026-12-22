@@ -32,19 +32,30 @@ flowchart TD
 7. Receiver verifies SHA-256 -> renames to the final name -> `HASH_RESULT` -> `COMPLETED`.
 8. Every step publishes the session to `TransferStore`; UIs listen and re-render on the UI thread.
 
-## Module map and ownership (default split)
-| Module | Maven module | Typical owner |
-|---|---|---|
-| M1 Contracts & wiring | `contracts`, `apps/fileshare-app` | Project lead |
-| M2 Device discovery | `discovery` | Member 2 |
-| M3 TCP & protocol | `network` | Member 3 |
-| M4 Transfer engine | `transfer` | Member 4 |
-| M5 File services & integrity | `file` | Member 4 (or 5) |
-| M6 Concurrency & reliability | `concurrency` (+ reliability work in `transfer`) | Member 5 |
-| M7 User interfaces | `ui-cli`, `ui-javafx` | Member 6 |
-| M8 Integration, testing, docs | `apps/fileshare-app` tests, `docs` | Everyone |
+## Module map and responsibilities
 
-Ownership is a default, not a wall - anyone can take an unassigned issue.
+| Module | Maven module |
+|---|---|
+| M1 Contracts & wiring | `contracts`, `apps/fileshare-app` |
+| M2 Device discovery | `discovery` |
+| M3 TCP & protocol | `network` |
+| M4 Transfer engine | `transfer` |
+| M5 File services & integrity | `file` |
+| M6 Concurrency & reliability | `concurrency`, `transfer` |
+| M7 User interfaces | `ui-cli`, `ui-javafx` |
+| M8 Integration, testing, docs | `apps/fileshare-app`, `docs` |
+
+Implementation responsibilities are managed through GitHub
+issue assignments and the project progress tracker.
+
+The project lead (@aroosahoda) is responsible for:
+- Reviewing pull requests.
+- Maintaining shared contracts and architectural consistency.
+- Approving changes affecting multiple modules.
+- Coordinating issue assignments and dependencies.
+
+Contributors must communicate proposed contract changes
+and dependency-related concerns before implementation.
 
 ## Dependency rule
 ```

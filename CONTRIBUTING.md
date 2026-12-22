@@ -117,16 +117,27 @@ It must pass for the whole repository. Add or update unit tests for the logic yo
 > ### The Contracts Stability Rule
 > If your PR modifies `modules/contracts/`:
 > 1. Explain why the change is necessary.
-> 2. It needs sign-off from **all affected module owners** listed in `CODEOWNERS`.
-> 3. Breaking changes (removing/renaming a field or method) are not allowed without agreeing a migration first.
-> Prefer *adding* methods/fields over changing existing ones.
+> 2. Obtain approval from the project lead.
+> 3. Communicate changes to contributors whose issues
+>    depend on the affected contracts.
+> 4. Breaking changes are not allowed without an agreed
+>    migration plan.
+>
+> Prefer adding methods or fields over changing existing ones.
 
 ---
 
 ## 7. Code Reviews & Ownership (`CODEOWNERS`)
 
-1. **One-time setup**: open [`CODEOWNERS`](CODEOWNERS) and replace the placeholder handle of your module
-   (e.g. `@owner-discovery`) with your real GitHub username.
-2. **Automatic review routing**: GitHub requests your review whenever a PR touches your module, and requests all
-   dependent owners when `modules/contracts/` changes.
-3. **Merging**: a PR can be merged when CI is green and the module owner(s) approve.
+The project lead (@aroosahoda) is the central code owner
+and reviewer for the repository.
+
+1. Contributors are responsible for their assigned GitHub issues.
+2. Pull requests must be reviewed before merging.
+3. Changes to shared contracts require project-lead approval.
+4. All required CI checks must pass before merging.
+5. Contributors must communicate blockers and dependency
+   concerns through GitHub issues or the project group.
+
+Issue assignments do not automatically grant module ownership
+or pull request approval authority.

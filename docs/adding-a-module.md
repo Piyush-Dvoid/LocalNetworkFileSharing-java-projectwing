@@ -5,7 +5,9 @@ Follow these steps whenever you replace a stub with a real implementation or add
 ## The Golden Rules
 1. **Only depend on `contracts`.** If you need something from another module, use (or propose) a port interface in
    `contracts`. Never import another module's classes.
-2. **Never break contracts.** Add, don't change. Contract changes need sign-off from affected owners (`CODEOWNERS`).
+2. **Never break contracts.** Add, don't change.
+   Contract changes require project-lead approval and
+   communication with affected contributors.
 3. **Threads only through `TaskRunner`.** No `new Thread`, no own executors.
 4. **Register, don't hard-wire.** Add your backend to your module's registry and select it in
    `config/pipeline.properties`. No registration in static initializers - use `registerDefaults()`.
