@@ -75,7 +75,25 @@ Re-run `make setup` after pulling changes in modules you depend on (`contracts` 
 
 ---
 
-## 4. Quality Checks Before Opening a PR
+
+---
+
+## 4. Logging Guidelines
+
+Use `AppLog` to obtain a consistently configured logger for each class:
+
+```java
+private static final Logger LOG = AppLog.get(MyClass.class);
+```
+
+- Use `SEVERE` for errors, `WARNING` for recoverable problems, `INFO` for lifecycle events, and `FINE` for diagnostics.
+- Include useful context, such as the operation, transfer ID, or peer, when available.
+- Pass exceptions to the logger to preserve stack traces.
+- Never log file contents, passwords, credentials, tokens, or sensitive data.
+- Do not use `System.out`, `System.err`, or `printStackTrace()` for application logging.
+
+---
+## 5. Quality Checks Before Opening a PR
 
 ```bash
 make check        # or: mvn -B verify
@@ -84,7 +102,7 @@ It must pass for the whole repository. Add or update unit tests for the logic yo
 
 ---
 
-## 5. Submitting a Pull Request
+## 6. Submitting a Pull Request
 
 ### PR title convention (Conventional Commits)
 * `feat(discovery): implement UDP listener`
@@ -108,7 +126,7 @@ It must pass for the whole repository. Add or update unit tests for the logic yo
 
 ---
 
-## 6. Code Reviews & Ownership (`CODEOWNERS`)
+## 7. Code Reviews & Ownership (`CODEOWNERS`)
 
 1. **One-time setup**: open [`CODEOWNERS`](CODEOWNERS) and replace the placeholder handle of your module
    (e.g. `@owner-discovery`) with your real GitHub username.
