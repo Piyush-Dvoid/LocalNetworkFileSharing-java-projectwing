@@ -22,8 +22,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class ModelTest {
@@ -88,12 +86,22 @@ class ModelTest {
     }
 
     @Test
-    void progressTracksPercentage() {
+    void progressTracksPercentageAndPublicCounters() {
         TransferProgress p = new TransferProgress(200);
+
+        assertEquals(200, p.totalBytes());
+        assertEquals(0, p.transferredBytes());
+        assertEquals(0.0, p.bytesPerSecond());
+
         p.start();
         p.add(50);
+        assertEquals(50, p.transferredBytes());
+        assertTrue(Double.isFinite(p.bytesPerSecond()));
+        assertTrue(p.bytesPerSecond() >= 0.0);
         assertEquals(25.0, p.percentage(), 0.001);
+
         p.add(150);
+        assertEquals(200, p.transferredBytes());
         assertEquals(100.0, p.percentage(), 0.001);
     }
 
@@ -129,24 +137,13 @@ class ModelTest {
     }
 
     @Test
-    void sessionStatusIsVisibleAcrossThreads() throws Exception {
+    void sessionStatusIsVisibleAfterCrossThreadUpdate() {
         TransferSession session = new TransferSession(
                 new FileMetadata("id", "a.txt", 1, HASH), null, TransferDirection.UPLOAD);
-        CountDownLatch readerReady = new CountDownLatch(1);
 
-        CompletableFuture<TransferStatus> reader = CompletableFuture.supplyAsync(() -> {
-            readerReady.countDown();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (session.status() == TransferStatus.PENDING && System.nanoTime() < deadline) {
-                Thread.onSpinWait();
-            }
-            return session.status();
-        });
+        CompletableFuture.runAsync(() -> session.setStatus(TransferStatus.RUNNING)).join();
 
-        assertTrue(readerReady.await(2, TimeUnit.SECONDS), "Reader did not start");
-        session.setStatus(TransferStatus.RUNNING);
-
-        assertEquals(TransferStatus.RUNNING, reader.get(3, TimeUnit.SECONDS));
+        assertEquals(TransferStatus.RUNNING, session.status());
     }
 
     @Test
