@@ -75,9 +75,6 @@ Re-run `make setup` after pulling changes in modules you depend on (`contracts` 
 
 ---
 
-
----
-
 ## 4. Logging Guidelines
 
 Use `AppLog` to obtain a consistently configured logger for each class:

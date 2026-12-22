@@ -31,14 +31,16 @@ class AppLogTest {
         PrintStream capture = new PrintStream(output, true, StandardCharsets.UTF_8);
         Logger logger = Logger.getLogger(AppLogTest.class.getName());
 
-        try {
-            System.setErr(capture);
-            logger.setUseParentHandlers(false);
+        Level originalLevel = logger.getLevel();
+        boolean originalUseParentHandlers = logger.getUseParentHandlers();
+        Handler[] originalHandlers = logger.getHandlers();
 
-            for (Handler handler : logger.getHandlers()) {
+        try {
+            for (Handler handler : originalHandlers) {
                 logger.removeHandler(handler);
             }
 
+            System.setErr(capture);
             logger = AppLog.get(AppLogTest.class);
 
             Exception cause = new IllegalStateException("root cause");
@@ -53,7 +55,7 @@ class AppLogTest {
 
             assertTrue(logged.matches("(?s).*\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}.*"));
             assertTrue(logged.contains("[SEVERE]"));
-            assertTrue(logged.contains("[" + Thread.currentThread().getName() + "]"));
+            assertTrue(logged.matches("(?s).*\\[thread-\\d+\\].*"));
             assertTrue(logged.contains("sample operation"));
             assertTrue(logged.contains("test failure"));
             assertTrue(logged.contains("Caused by:"));
@@ -63,6 +65,13 @@ class AppLogTest {
                 logger.removeHandler(handler);
                 handler.close();
             }
+
+            for (Handler handler : originalHandlers) {
+                logger.addHandler(handler);
+            }
+
+            logger.setLevel(originalLevel);
+            logger.setUseParentHandlers(originalUseParentHandlers);
             System.setErr(originalErr);
             capture.close();
         }

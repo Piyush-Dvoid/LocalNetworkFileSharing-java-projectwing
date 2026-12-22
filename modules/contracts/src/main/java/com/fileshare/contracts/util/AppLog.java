@@ -29,14 +29,14 @@ public final class AppLog {
                     .atZone(ZoneId.systemDefault())
                     .format(TIMESTAMP_FORMAT);
 
-            String threadName = Thread.currentThread().getName();
+            long threadId = record.getLongThreadID();
 
             StringBuilder output = new StringBuilder()
                     .append(timestamp)
                     .append(" [")
                     .append(record.getLevel().getName())
                     .append("] [")
-                    .append(threadName)
+                    .append("thread-").append(threadId)
                     .append("] ")
                     .append(formatMessage(record))
                     .append(System.lineSeparator());
