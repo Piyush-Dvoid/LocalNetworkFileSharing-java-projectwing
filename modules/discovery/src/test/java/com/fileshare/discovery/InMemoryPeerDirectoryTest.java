@@ -335,4 +335,21 @@ void concurrentUpdatesToSamePeerPreserveEventOrder() throws Exception {
             executor.shutdownNow();
         }
     }
+
+    @Test
+    void manualPeerSurvivesStaleSweep() {
+        InMemoryPeerDirectory directory = new InMemoryPeerDirectory();
+        Peer manual = Peer.manual("192.168.1.20", 37021, "Manual device");
+        directory.upsert(manual);
+
+        int changed = directory.markStaleOffline(
+                Duration.ofSeconds(10), manual.lastSeen().plusSeconds(30));
+
+        org.junit.jupiter.api.Assertions.assertEquals(0, changed);
+        org.junit.jupiter.api.Assertions.assertEquals(PeerStatus.ONLINE,
+                directory.find(manual.peerId()).orElseThrow().status());
+
+        directory.remove(manual.peerId());
+        org.junit.jupiter.api.Assertions.assertTrue(directory.find(manual.peerId()).isEmpty());
+    }
 }

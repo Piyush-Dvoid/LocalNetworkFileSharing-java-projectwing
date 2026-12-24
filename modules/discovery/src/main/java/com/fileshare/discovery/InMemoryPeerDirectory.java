@@ -127,6 +127,11 @@ public class InMemoryPeerDirectory implements PeerDirectory {
             for (Map.Entry<String, Peer> entry : peers.entrySet()) {
                 Peer peer = entry.getValue();
 
+                // Manual peers stay online until explicitly removed.
+                if (peer.peerId().startsWith("manual-")) {
+                    continue;
+                }
+
                 boolean stale = peer.lastSeen()
                         .plus(timeout)
                         .isBefore(now);
