@@ -337,19 +337,20 @@ void concurrentUpdatesToSamePeerPreserveEventOrder() throws Exception {
     }
 
     @Test
-    void manualPeerSurvivesStaleSweep() {
+    void manualPeerSurvivesStaleSweep() throws Exception {
         InMemoryPeerDirectory directory = new InMemoryPeerDirectory();
         Peer manual = Peer.manual("192.168.1.20", 37021, "Manual device");
+        Instant now = manual.lastSeen().plusSeconds(30);
         directory.upsert(manual);
+        directory.upsert(peer("ordinary", manual.lastSeen()));
 
-        int changed = directory.markStaleOffline(
-                Duration.ofSeconds(10), manual.lastSeen().plusSeconds(30));
+        int changed = directory.markStaleOffline(Duration.ofSeconds(10), now);
 
-        org.junit.jupiter.api.Assertions.assertEquals(0, changed);
-        org.junit.jupiter.api.Assertions.assertEquals(PeerStatus.ONLINE,
-                directory.find(manual.peerId()).orElseThrow().status());
+        assertEquals(1, changed);
+        assertEquals(PeerStatus.ONLINE, directory.find(manual.peerId()).orElseThrow().status());
+        assertEquals(PeerStatus.OFFLINE, directory.find("ordinary").orElseThrow().status());
 
         directory.remove(manual.peerId());
-        org.junit.jupiter.api.Assertions.assertTrue(directory.find(manual.peerId()).isEmpty());
+        assertTrue(directory.find(manual.peerId()).isEmpty());
     }
 }

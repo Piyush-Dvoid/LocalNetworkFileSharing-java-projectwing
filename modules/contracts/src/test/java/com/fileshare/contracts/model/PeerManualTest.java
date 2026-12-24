@@ -27,4 +27,24 @@ class PeerManualTest {
         assertThrows(IllegalArgumentException.class, () -> Peer.manual("127.0.0.1", 0, "Laptop"));
         assertThrows(IllegalArgumentException.class, () -> Peer.manual("127.0.0.1", 65536, "Laptop"));
     }
+
+    @Test
+    void rejectsMissingDisplayNames() {
+        for (String name : new String[]{null, "", "   "}) {
+            assertThrows(IllegalArgumentException.class, () -> Peer.manual("127.0.0.1", 37021, name));
+        }
+    }
+
+    @Test
+    void generatesUniqueManualIds() {
+        Peer first = Peer.manual("127.0.0.1", 37021, "Laptop");
+        Peer second = Peer.manual("127.0.0.1", 37021, "Laptop");
+        assertNotEquals(first.peerId(), second.peerId());
+    }
+
+    @Test
+    void acceptsIpv6Literals() {
+        assertNotNull(Peer.manual("2001:db8::1", 37021, "Laptop").address());
+        assertNotNull(Peer.manual("::ffff:192.0.2.1", 37021, "Laptop").address());
+    }
 }

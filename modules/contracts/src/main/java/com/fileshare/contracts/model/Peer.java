@@ -41,11 +41,7 @@ public record Peer(String peerId, String deviceName, InetAddress address, int tc
             throw new IllegalArgumentException("displayName is required");
         }
         String ip = host.trim();
-        if (ip.contains(":")) {
-            if (!ip.matches("[0-9a-fA-F:.]+")) {
-                throw new IllegalArgumentException("Invalid IP address: " + host);
-            }
-        } else {
+        if (!ip.contains(":")) {
             String[] parts = ip.split("\\.", -1);
             if (parts.length != 4) {
                 throw new IllegalArgumentException("Invalid IP address: " + host);
