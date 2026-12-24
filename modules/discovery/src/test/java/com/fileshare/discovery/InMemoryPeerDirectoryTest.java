@@ -335,4 +335,22 @@ void concurrentUpdatesToSamePeerPreserveEventOrder() throws Exception {
             executor.shutdownNow();
         }
     }
+
+    @Test
+    void manualPeerSurvivesStaleSweep() throws Exception {
+        InMemoryPeerDirectory directory = new InMemoryPeerDirectory();
+        Peer manual = Peer.manual("192.168.1.20", 37021, "Manual device");
+        Instant now = manual.lastSeen().plusSeconds(30);
+        directory.upsert(manual);
+        directory.upsert(peer("ordinary", manual.lastSeen()));
+
+        int changed = directory.markStaleOffline(Duration.ofSeconds(10), now);
+
+        assertEquals(1, changed);
+        assertEquals(PeerStatus.ONLINE, directory.find(manual.peerId()).orElseThrow().status());
+        assertEquals(PeerStatus.OFFLINE, directory.find("ordinary").orElseThrow().status());
+
+        directory.remove(manual.peerId());
+        assertTrue(directory.find(manual.peerId()).isEmpty());
+    }
 }
