@@ -12,6 +12,7 @@ import com.fileshare.contracts.model.TransferSession;
 import com.fileshare.contracts.model.TransferStatus;
 import com.fileshare.contracts.port.IncomingRequestHandler;
 import com.fileshare.contracts.port.PeerDirectory;
+import com.fileshare.contracts.port.PeerDirectoryListener;
 import com.fileshare.contracts.port.TransferEngine;
 import com.fileshare.contracts.port.TransferListener;
 import com.fileshare.contracts.port.TransferStore;
@@ -66,6 +67,15 @@ class CliReplTest {
         public void remove(String id) {}
         public List<Peer> snapshot() { return List.of(p); }
         public int markStaleOffline(Duration t, Instant n) { return 0; }
+        @Override
+    public void addListener(PeerDirectoryListener listener) {
+        // No-op for this test double
+    }
+
+    @Override
+    public void removeListener(PeerDirectoryListener listener) {
+        // No-op for this test double
+    }
     };
 
     private static Peer peer() {
