@@ -16,7 +16,7 @@ class PeerManualTest {
 
     @Test
     void rejectsInvalidHosts() {
-        for (String host : new String[]{"", "999.1.1.1", "192.168.1", "not-an-ip", ":::1"}) {
+        for (String host : new String[]{"", "999.1.1.1", "192.168.1", "not-an-ip", "localhost", "example.com", "example.com:123", ":::1"}) {
             assertThrows(IllegalArgumentException.class, () -> Peer.manual(host, 37021, "Laptop"));
         }
         assertThrows(IllegalArgumentException.class, () -> Peer.manual(null, 37021, "Laptop"));
