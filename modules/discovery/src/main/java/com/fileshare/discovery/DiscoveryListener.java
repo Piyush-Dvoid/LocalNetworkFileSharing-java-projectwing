@@ -59,39 +59,61 @@ public class DiscoveryListener implements Runnable {
         }
     }
 
-    @Override
-    public void run() {
-        if (stopped.get()) {
-            return;
-        }
-
-        DatagramSocket activeSocket;
-
-        try {
-            activeSocket = socketProvider.open(config.discoveryPort());
-        } catch (IOException exception) {
-            if (!stopped.get()) {
-                throw new IllegalStateException(
-                        "Unable to bind UDP discovery listener to port "
-                                + config.discoveryPort(),
-                        exception);
+    void prepare() throws IOException {
+        synchronized (this) {
+            if (stopped.get()) {
+                throw new IOException("Discovery listener is stopped");
             }
-            return;
+            if (socket != null) {
+                return;
+            }
         }
+
+        DatagramSocket opened = socketProvider.open(config.discoveryPort());
 
         synchronized (this) {
             if (stopped.get()) {
-                activeSocket.close();
+                opened.close();
+                throw new IOException("Discovery listener is stopped");
+            }
+            if (socket == null) {
+                socket = opened;
+            } else {
+                opened.close();
+            }
+        }
+    }
+
+    @Override
+    public void run() {
+        try {
+            prepare();
+        } catch (IOException exception) {
+            if (stopped.get()) {
                 return;
             }
-            socket = activeSocket;
+            throw new IllegalStateException(
+                    "Unable to bind UDP discovery listener to port "
+                            + config.discoveryPort(), exception);
+        }
+
+        DatagramSocket activeSocket;
+        synchronized (this) {
+            if (stopped.get()) {
+                return;
+            }
+            activeSocket = socket;
         }
 
         try {
             receiveLoop(activeSocket);
         } finally {
             activeSocket.close();
-            socket = null;
+            synchronized (this) {
+                if (socket == activeSocket) {
+                    socket = null;
+                }
+            }
         }
     }
 
@@ -184,7 +206,7 @@ public class DiscoveryListener implements Runnable {
         return socket;
     }
 
-    public void stop() {
+    public synchronized void stop() {
         stopped.set(true);
 
         DatagramSocket activeSocket = socket;

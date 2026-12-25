@@ -157,6 +157,55 @@ class UdpDiscoveryServiceTest {
             secondRunner.shutdown();
         }
     }
+    @Test
+    void occupiedPortFailsStartup() throws Exception {
+        try (DatagramSocket occupied = new DatagramSocket(null)) {
+            occupied.setReuseAddress(false);
+            occupied.bind(new java.net.InetSocketAddress(0));
+            TestTaskRunner runner = new TestTaskRunner();
+            UdpDiscoveryService service = new UdpDiscoveryService(
+                    config(occupied.getLocalPort(), 1000, 100),
+                    new InMemoryPeerDirectory(), runner);
+            try {
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        java.io.IOException.class, service::start);
+                assertTrue(runner.scheduled.isEmpty());
+            } finally {
+                service.stop();
+                runner.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void sendsInitialDiscoverAfterStartup() throws Exception {
+        InetAddress local = InetAddress.getByName("127.0.0.1");
+        InetAddress remote = InetAddress.getByName("127.0.0.2");
+        int port = freePort();
+        try (DatagramSocket receiver = new DatagramSocket(null)) {
+            receiver.bind(new java.net.InetSocketAddress(remote, port));
+            receiver.setSoTimeout(3000);
+            TestTaskRunner runner = new TestTaskRunner();
+            UdpDiscoveryService service = new UdpDiscoveryService(
+                    config(port, 10000, 5000), new InMemoryPeerDirectory(),
+                    runner, local, java.util.List.of(remote));
+            try {
+                service.start();
+                byte[] buffer = new byte[DiscoveryMessage.MAX_PACKET_SIZE + 1];
+                java.net.DatagramPacket packet =
+                        new java.net.DatagramPacket(buffer, buffer.length);
+                receiver.receive(packet);
+                DiscoveryMessage message = DiscoveryMessage.decode(
+                        packet.getData(), packet.getLength()).orElseThrow();
+                assertEquals(DiscoveryMessage.Type.DISCOVER, message.type());
+                assertEquals("test-device", message.deviceId());
+            } finally {
+                service.stop();
+                runner.shutdown();
+            }
+        }
+    }
+
     private static int freePort() throws Exception {
         try (DatagramSocket socket = new DatagramSocket(0)) {
             return socket.getLocalPort();

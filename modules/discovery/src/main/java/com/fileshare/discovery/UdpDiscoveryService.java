@@ -81,6 +81,7 @@ public class UdpDiscoveryService implements DiscoveryService {
                             : () -> announcementTargets,
                     currentListener::activeSocket,
                     true);
+            listener.prepare();
             listenerFuture = executor.submit(listener);
             broadcasterFuture = executor.scheduleAtFixedRate(
                     broadcaster, 0, config.discoveryIntervalMs());
@@ -95,6 +96,9 @@ public class UdpDiscoveryService implements DiscoveryService {
 
             LOGGER.info("UDP discovery service started on port " + config.discoveryPort());
 
+        } catch (IOException exception) {
+            cleanup();
+            throw exception;
         } catch (RuntimeException exception) {
             cleanup();
             throw new IOException("Unable to start UDP discovery service", exception);
