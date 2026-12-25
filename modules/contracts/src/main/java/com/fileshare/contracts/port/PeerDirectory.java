@@ -7,7 +7,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-/** Thread-safe store of discovered peers. Written by discovery threads, read by the UIs and the transfer engine. */
+/**
+ * Thread-safe store of discovered peers.
+ * Written by discovery threads, read by the UIs and transfer engine.
+ */
 public interface PeerDirectory {
 
     /** Adds a new peer or refreshes an existing one. */
@@ -20,6 +23,12 @@ public interface PeerDirectory {
     /** Snapshot of all known peers (ONLINE and OFFLINE). */
     List<Peer> snapshot();
 
-    /** Marks peers not seen within {@code timeout} as OFFLINE. Returns how many changed. */
+    /** Marks peers not seen within timeout as OFFLINE. */
     int markStaleOffline(Duration timeout, Instant now);
+
+    /** Registers a listener for peer directory changes. */
+    void addListener(PeerDirectoryListener listener);
+
+    /** Removes a previously registered listener. */
+    void removeListener(PeerDirectoryListener listener);
 }

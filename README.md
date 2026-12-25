@@ -63,7 +63,7 @@ make check        # or: mvn -B verify
 ```text
 /modules
   /contracts       M1  shared records, enums, protocol types and PORT INTERFACES - the ONLY thing modules may import
-  /discovery       M2  PeerDirectory + discovery backends:   mock (working)      | udp (STUB)
+  /discovery       M2  PeerDirectory + discovery backends:   mock (working)      | udp (working)
   /network         M3  transport + wire protocol backends:    loopback (working)  | tcp (STUB), ProtocolCodec (STUB)
   /transfer        M4  transfer engine backends:              simulated (working) | network (STUB), TransferStore
   /file            M5  file service backends:                 stub (working)      | local (STUB), hashing, validation

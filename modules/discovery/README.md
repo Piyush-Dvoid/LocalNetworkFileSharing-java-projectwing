@@ -1,33 +1,68 @@
-﻿# discovery (M2)
+# discovery (M2)
 
 Finds other devices on the network and keeps the `PeerDirectory` up to date.
 
 | Class | Status |
 |---|---|
-| `InMemoryPeerDirectory` | working - thread-safe peer storage and stale-peer status updates |
+| `InMemoryPeerDirectory` | working - thread-safe peer registry |
 | `MockDiscoveryService` | working - default backend `mock`, publishes 3 fake peers |
-| `UdpDiscoveryService` | working - manages UDP listener, broadcaster and stale-peer sweeper |
-| `DiscoveryBroadcaster` | working - periodically broadcasts DISCOVER announcements |
-| `DiscoveryListener` | working - receives announcements, updates peers and sends DISCOVER_RESPONSE |
-| `NetworkUtils` | working - discovers IPv4 broadcast addresses |
-| `DiscoveryRegistry` | working - registers `mock`, `default` and `udp` |
+| `UdpDiscoveryService` | STUB - lifecycle integration tracked in Issue #13 |
+| `DiscoveryBroadcaster` | implemented - sends UDP discovery announcements |
+| `DiscoveryListener` | implemented - receives announcements, updates peer directory, and responds to DISCOVER |
+| `NetworkUtils` | working - discovers usable network interfaces and broadcast addresses |
+| `DiscoveryRegistry` | working - `mock`, `default`, `udp` |
 
-## Configuration
+Switch backend: `backend.discovery=udp` in `config/pipeline.properties`.
 
-The default backend remains `mock`.
+Depends on: `contracts` only. Protocol: `docs/protocol.md` section 2.
 
-To enable UDP discovery, set this in `config/pipeline.properties`:
+## UDP discovery lifecycle
 
-```properties
-backend.discovery=udp
-```
+`DiscoveryBroadcaster` and `DiscoveryListener` provide the UDP discovery
+building blocks, but they are not yet integrated into an automatically
+managed service lifecycle.
 
-The UDP service sends an immediate DISCOVER announcement on start and then broadcasts at the configured `discoveryIntervalMs`.
+`UdpDiscoveryService` must be responsible for starting and stopping these
+components, scheduling periodic announcements, and managing peer expiry.
 
-Peers not heard from within `peerTimeoutMs` are marked `OFFLINE` by the scheduled stale-peer sweeper.
+Until that integration is completed (Issue #13), selecting
+`backend.discovery=udp` does not provide complete end-to-end discovery through
+the application. The mock backend remains the default.
 
-`start()` and `stop()` are idempotent. Stopping cancels scheduled tasks and closes the UDP socket. No goodbye packet is sent because the protocol does not define one.
+## Discovery listener behaviour
 
-Depends on: `contracts` only.
+The listener:
 
-Protocol: `docs/protocol.md`, section 2.
+- Binds to the configured UDP discovery port with `SO_REUSEADDR`.
+- Validates incoming packets using `DiscoveryMessage`.
+- Ignores announcements originating from the local device.
+- Updates `PeerDirectory` using the packet's source IP address.
+- Responds to `DISCOVER` messages with a unicast `DISCOVER_RESPONSE`.
+- Continues receiving after malformed packets.
+- Exits cleanly when stopped, including during socket initialization.
+
+## Manual LAN verification
+
+Once the UDP service schedules the broadcaster and listener (Issue #13),
+select `backend.discovery=udp` in `config/pipeline.properties` and run the
+application on the LAN. The mock backend remains the default.
+
+1. On another device on the same LAN, capture the active interface in Wireshark
+   with the display filter `udp.port == 37020`. Substitute the configured
+   discovery port if it differs. Alternatively, run `nc -ul 37020` to check
+   reception. The payload contains binary fields.
+2. Confirm packets arrive at the configured discovery interval. Inspect the
+   payload against the discovery format in `docs/protocol.md` to verify the
+   device identity and TCP port.
+3. Disconnect Wi-Fi on the broadcasting device while the application runs.
+   Confirm it stays running, reconnect Wi-Fi, and check that announcements
+   resume. Select the new capture interface if necessary.
+
+### Verification results
+
+- Discovery listener unit and integration tests pass.
+- Two listeners sharing a UDP port successfully discover each other in the
+  local test environment.
+- Self-discovery filtering and startup/shutdown race handling are tested.
+- Manual LAN reception and Wi-Fi disconnect/reconnect verification have not
+  been performed in this workspace.

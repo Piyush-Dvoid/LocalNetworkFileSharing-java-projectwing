@@ -30,7 +30,7 @@ public class UdpDiscoveryService implements DiscoveryService {
     private final InetAddress bindAddress;
     private final List<InetAddress> announcementTargets;
 
-    private DatagramSocket socket;
+    private DiscoveryListener listener;
     private Future<?> listenerFuture;
     private ScheduledFuture<?> broadcasterFuture;
     private ScheduledFuture<?> sweeperFuture;
@@ -54,31 +54,36 @@ public class UdpDiscoveryService implements DiscoveryService {
 
     @Override
     public synchronized void start() throws IOException {
-        if (socket != null && !socket.isClosed()) {
+        if (listener != null) {
             return;
         }
 
-        DatagramSocket newSocket = new DatagramSocket(null);
-        socket = newSocket;
-
         try {
-            newSocket.setReuseAddress(true);
-            newSocket.setBroadcast(true);
+            listener = bindAddress == null
+                    ? new DiscoveryListener(config, directory)
+                    : new DiscoveryListener(config, directory, port -> {
+                        DatagramSocket s = new DatagramSocket(null);
+                        try {
+                            s.setReuseAddress(true);
+                            s.bind(new InetSocketAddress(bindAddress, port));
+                            return s;
+                        } catch (IOException | RuntimeException e) {
+                            s.close();
+                            throw e;
+                        }
+                    });
 
-            InetSocketAddress endpoint = bindAddress == null
-                    ? new InetSocketAddress(config.discoveryPort())
-                    : new InetSocketAddress(bindAddress, config.discoveryPort());
-
-            newSocket.bind(endpoint);
-
-            listenerFuture = executor.submit(
-                    new DiscoveryListener(config, directory, newSocket));
-
+            DiscoveryListener currentListener = listener;
+            DiscoveryBroadcaster broadcaster = new DiscoveryBroadcaster(
+                    config,
+                    announcementTargets == null
+                            ? NetworkUtils::broadcastAddresses
+                            : () -> announcementTargets,
+                    currentListener::activeSocket,
+                    true);
+            listenerFuture = executor.submit(listener);
             broadcasterFuture = executor.scheduleAtFixedRate(
-                    new DiscoveryBroadcaster(config, newSocket, announcementTargets),
-                    0,
-                    config.discoveryIntervalMs());
-
+                    broadcaster, 0, config.discoveryIntervalMs());
             long sweeperIntervalMs = Math.min(
                     SWEEPER_INTERVAL_MS,
                     Math.max(1L, config.peerTimeoutMs() / 4));
@@ -89,9 +94,7 @@ public class UdpDiscoveryService implements DiscoveryService {
                     sweeperIntervalMs);
 
             LOGGER.info("UDP discovery service started on port " + config.discoveryPort());
-        } catch (IOException exception) {
-            cleanup();
-            throw exception;
+
         } catch (RuntimeException exception) {
             cleanup();
             throw new IOException("Unable to start UDP discovery service", exception);
@@ -129,17 +132,16 @@ public class UdpDiscoveryService implements DiscoveryService {
             sweeperFuture = null;
         }
 
+        if (listener != null) {
+            listener.stop();
+            listener = null;
+        }
+
         if (listenerFuture != null) {
             listenerFuture.cancel(true);
             listenerFuture = null;
         }
-
-        if (socket != null) {
-            socket.close();
-            socket = null;
-        }
     }
-
     @Override
     public PeerDirectory peers() {
         return directory;

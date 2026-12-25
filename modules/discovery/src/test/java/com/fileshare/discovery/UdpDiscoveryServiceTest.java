@@ -23,27 +23,38 @@ class UdpDiscoveryServiceTest {
     @Test
     void startAndStopCanBeRepeatedSafely() throws Exception {
         int port = freePort();
-        InMemoryPeerDirectory directory = new InMemoryPeerDirectory();
         TestTaskRunner runner = new TestTaskRunner();
+        UdpDiscoveryService service = new UdpDiscoveryService(
+                config(port, 200, 50), new InMemoryPeerDirectory(), runner);
+
+        var listenerField = UdpDiscoveryService.class.getDeclaredField("listener");
+        listenerField.setAccessible(true);
 
         try {
-            UdpDiscoveryService service =
-                    new UdpDiscoveryService(config(port, 200, 50), directory, runner);
-
             for (int i = 0; i < 50; i++) {
                 service.start();
                 service.start();
-                service.stop();
-                service.stop();
-            }
+                DiscoveryListener listener = (DiscoveryListener) listenerField.get(service);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (listener.activeSocket() == null && System.nanoTime() < deadline) {
+                    Thread.sleep(10);
+                }
+                DatagramSocket socket = listener.activeSocket();
+                org.junit.jupiter.api.Assertions.assertNotNull(socket, "Listener did not bind");
+                int count = runner.scheduled.size();
+                assertEquals((i + 1) * 2, count);
 
-            service.start();
-            service.stop();
+                service.stop();
+                service.stop();
+                assertTrue(socket.isClosed(), "Listener socket must close");
+                assertTrue(runner.scheduled.get(count - 1).isCancelled());
+                assertTrue(runner.scheduled.get(count - 2).isCancelled());
+            }
         } finally {
+            service.stop();
             runner.shutdown();
         }
     }
-
     @Test
     void sweeperMarksStalePeersOffline() throws Exception {
         int port = freePort();
@@ -167,6 +178,7 @@ class UdpDiscoveryServiceTest {
     }
 
     private static final class TestTaskRunner implements TaskRunner {
+        private final java.util.List<ScheduledFuture<?>> scheduled = new java.util.ArrayList<>();
         private final ScheduledExecutorService executor =
                 Executors.newScheduledThreadPool(2);
 
@@ -178,8 +190,10 @@ class UdpDiscoveryServiceTest {
         @Override
         public ScheduledFuture<?> scheduleAtFixedRate(
                 Runnable task, long initialDelayMs, long periodMs) {
-            return executor.scheduleAtFixedRate(
+            ScheduledFuture<?> future = executor.scheduleAtFixedRate(
                     task, initialDelayMs, periodMs, TimeUnit.MILLISECONDS);
+            scheduled.add(future);
+            return future;
         }
 
         @Override
