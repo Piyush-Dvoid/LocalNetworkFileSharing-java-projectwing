@@ -8,8 +8,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Default backend ("stub"): just enough for the simulated engine - reads name and size, uses an all-zero placeholder
- * hash. It does NOT hash, sanitize or move files. Replace with {@link LocalFileService}.
+ * Default backend ("stub"): just enough for the simulated engine - reads name
+ * and size, uses an all-zero placeholder
+ * hash. It does NOT hash, sanitize or move files. Replace with
+ * {@link LocalFileService}.
  */
 public class StubFileService implements FileService {
 
@@ -31,5 +33,10 @@ public class StubFileService implements FileService {
     @Override
     public Path finalizeDownload(Path partFile, Path targetDir, String untrustedFileName) {
         throw new UnsupportedOperationException("StubFileService does not write files");
+    }
+
+    @Override
+    public void deletePartFile(Path partFile) {
+        // No-op: stub does not manage real files.
     }
 }

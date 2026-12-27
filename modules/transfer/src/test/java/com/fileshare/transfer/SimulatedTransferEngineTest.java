@@ -27,7 +27,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 class SimulatedTransferEngineTest {
 
-    /** Modules may not depend on each other, so tests bring their own tiny TaskRunner and FileService. */
+    /**
+     * Modules may not depend on each other, so tests bring their own tiny
+     * TaskRunner and FileService.
+     */
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r);
         t.setDaemon(true);
@@ -36,7 +39,9 @@ class SimulatedTransferEngineTest {
 
     private final TaskRunner runner = new TaskRunner() {
         @Override
-        public Future<?> submit(Runnable task) { return pool.submit(task); }
+        public Future<?> submit(Runnable task) {
+            return pool.submit(task);
+        }
 
         @Override
         public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, long i, long p) {
@@ -44,7 +49,9 @@ class SimulatedTransferEngineTest {
         }
 
         @Override
-        public void shutdown() { pool.shutdownNow(); }
+        public void shutdown() {
+            pool.shutdownNow();
+        }
     };
 
     private final FileService files = new FileService() {
@@ -54,10 +61,19 @@ class SimulatedTransferEngineTest {
         }
 
         @Override
-        public Path partFileFor(Path d, String n) { throw new UnsupportedOperationException(); }
+        public void deletePartFile(Path partFile) {
+            // No-op for this test implementation.
+        }
 
         @Override
-        public Path finalizeDownload(Path p, Path d, String n) { throw new UnsupportedOperationException(); }
+        public Path partFileFor(Path d, String n) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Path finalizeDownload(Path p, Path d, String n) {
+            throw new UnsupportedOperationException();
+        }
     };
 
     @TempDir
@@ -69,7 +85,8 @@ class SimulatedTransferEngineTest {
     }
 
     private static Peer peer() throws Exception {
-        return new Peer("p1", "Laptop-B", InetAddress.getByName("192.168.1.20"), 37021, Instant.now(), PeerStatus.ONLINE);
+        return new Peer("p1", "Laptop-B", InetAddress.getByName("192.168.1.20"), 37021, Instant.now(),
+                PeerStatus.ONLINE);
     }
 
     private static void awaitTerminal(TransferSession s) throws Exception {
@@ -121,7 +138,8 @@ class SimulatedTransferEngineTest {
     void acceptedIncomingRequestCompletes() throws Exception {
         SimulatedTransferEngine engine = new SimulatedTransferEngine(runner, files, new InMemoryTransferStore(), 0);
         engine.setIncomingRequestHandler((file, sender) -> ApprovalDecision.accept(dir));
-        TransferSession session = engine.injectIncomingRequest(new FileMetadata("t-8", "x.zip", 10, "a".repeat(64)), peer());
+        TransferSession session = engine.injectIncomingRequest(new FileMetadata("t-8", "x.zip", 10, "a".repeat(64)),
+                peer());
         awaitTerminal(session);
         assertEquals(TransferStatus.COMPLETED, session.status());
     }
