@@ -17,8 +17,10 @@ public interface FileService {
     FileMetadata describe(Path file, String transferId) throws IOException;
 
     /**
-     * Safe path of the temporary .part file for an incoming transfer, inside
-     * {@code targetDir}.
+     * Reserves an empty temporary .part file for an incoming transfer inside
+     * {@code targetDir}. The caller writes to the existing file (without CREATE
+     * or CREATE_NEW and without following symbolic links), then finalizes it or
+     * calls {@link #deletePartFile(Path)} on failure or cancellation.
      */
     Path partFileFor(Path targetDir, String untrustedFileName) throws IOException;
 

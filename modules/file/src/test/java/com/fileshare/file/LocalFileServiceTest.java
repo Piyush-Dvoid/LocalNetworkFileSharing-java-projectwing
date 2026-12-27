@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,7 +55,8 @@ class LocalFileServiceTest {
 
     assertEquals(targetDir.toRealPath(), partFile.getParent());
     assertTrue(partFile.getFileName().toString().endsWith(".part"));
-    assertFalse(Files.exists(partFile));
+    assertTrue(Files.isRegularFile(partFile));
+    assertEquals(0, Files.size(partFile));
   }
 
   @Test
@@ -74,7 +76,7 @@ class LocalFileServiceTest {
     Path targetDir = dir.resolve("downloads");
 
     Path partFile = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(partFile, "hello world");
+    Files.writeString(partFile, "hello world", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path result = service.finalizeDownload(
         partFile, targetDir, "hello.txt");
@@ -82,6 +84,9 @@ class LocalFileServiceTest {
     assertEquals("hello.txt", result.getFileName().toString());
     assertEquals("hello world", Files.readString(result));
     assertFalse(Files.exists(partFile));
+    try (var files = Files.list(targetDir)) {
+      assertEquals(List.of(result), files.toList());
+    }
   }
 
   @Test
@@ -107,8 +112,8 @@ class LocalFileServiceTest {
           Files.writeString(
               partFile,
               content,
-              StandardOpenOption.CREATE_NEW,
-              StandardOpenOption.WRITE);
+              StandardOpenOption.WRITE,
+              LinkOption.NOFOLLOW_LINKS);
 
           ready.countDown();
 
@@ -164,7 +169,7 @@ class LocalFileServiceTest {
     Files.writeString(existingFile, "original content");
 
     Path partFile = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(partFile, "new content");
+    Files.writeString(partFile, "new content", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path result = service.finalizeDownload(
         partFile, targetDir, "hello.txt");
@@ -191,13 +196,51 @@ class LocalFileServiceTest {
   }
 
   @Test
+  void replacementPartFileIsNotDeletedOrFinalized() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+    Path partFile = service.partFileFor(targetDir, "report.txt");
+    Files.writeString(partFile, "download data", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+
+    Path original = targetDir.resolve("original.part");
+    Files.move(partFile, original);
+    Files.writeString(partFile, "unrelated data", StandardOpenOption.CREATE_NEW);
+
+    assertThrows(IOException.class,
+        () -> service.finalizeDownload(partFile, targetDir, "report.txt"));
+    service.deletePartFile(partFile);
+
+    assertEquals("unrelated data", Files.readString(partFile));
+    assertEquals("download data", Files.readString(original));
+    assertFalse(Files.exists(targetDir.resolve("report.txt")));
+  }
+
+  @Test
+  void cleanupPreservesReplacementWithoutFinalization() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+    Path partFile = service.partFileFor(targetDir, "report.txt");
+    Files.delete(partFile);
+    Files.writeString(partFile, "replacement", StandardOpenOption.CREATE_NEW);
+
+    service.deletePartFile(partFile);
+    service.deletePartFile(partFile);
+
+    assertEquals("replacement", Files.readString(partFile));
+    try (var files = Files.list(targetDir)) {
+      assertEquals(List.of(partFile), files.toList());
+    }
+  }
+
+  @Test
   void fileChunkWriterDoesNotOverwriteExistingPartFile() throws Exception {
     LocalFileService service = createService();
 
     Path targetDir = dir.resolve("safe-part-files");
     Path partFile = service.partFileFor(targetDir, "report.txt");
 
-    Files.writeString(partFile, "original content");
+    Files.writeString(partFile, "original content", StandardOpenOption.WRITE,
+        LinkOption.NOFOLLOW_LINKS);
 
     assertThrows(
         FileAlreadyExistsException.class,
@@ -236,11 +279,14 @@ class LocalFileServiceTest {
     Path targetDir = dir.resolve("downloads");
     Path partFile = service.partFileFor(targetDir, "test.txt");
 
-    Files.writeString(partFile, "temporary data");
+    Files.writeString(partFile, "temporary data", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     service.deletePartFile(partFile);
 
     assertFalse(Files.exists(partFile));
+    try (var files = Files.list(targetDir)) {
+      assertEquals(0, files.count());
+    }
   }
 
   @Test
@@ -249,7 +295,7 @@ class LocalFileServiceTest {
     Path targetDir = dir.resolve("new-downloads");
 
     Path partFile = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(partFile, "hello world");
+    Files.writeString(partFile, "hello world", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path result = service.finalizeDownload(
         partFile, targetDir, "hello.txt");
@@ -302,13 +348,13 @@ class LocalFileServiceTest {
     Files.writeString(targetDir.resolve("hello.txt"), "original");
 
     Path firstPart = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(firstPart, "first download");
+    Files.writeString(firstPart, "first download", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path firstResult = service.finalizeDownload(
         firstPart, targetDir, "hello.txt");
 
     Path secondPart = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(secondPart, "second download");
+    Files.writeString(secondPart, "second download", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path secondResult = service.finalizeDownload(
         secondPart, targetDir, "hello.txt");
@@ -353,7 +399,7 @@ class LocalFileServiceTest {
     Path targetDir = dir.resolve("downloads");
 
     Path partFile = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(partFile, "some content");
+    Files.writeString(partFile, "some content", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     assertThrows(
         IllegalArgumentException.class,
@@ -398,7 +444,7 @@ class LocalFileServiceTest {
     Path customDir = dir.resolve("custom-downloads");
     Path partFile = service.partFileFor(customDir, "custom.txt");
 
-    Files.writeString(partFile, "temporary data");
+    Files.writeString(partFile, "temporary data", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     service.deletePartFile(partFile);
 
@@ -429,7 +475,7 @@ class LocalFileServiceTest {
     Files.writeString(targetDir.resolve("hello (1).txt"), "first duplicate");
 
     Path partFile = service.partFileFor(targetDir, "hello.txt");
-    Files.writeString(partFile, "new content");
+    Files.writeString(partFile, "new content", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path result = service.finalizeDownload(partFile, targetDir, "hello.txt");
 
@@ -475,7 +521,7 @@ class LocalFileServiceTest {
     Files.writeString(existingFile, "original");
 
     Path partFile = service.partFileFor(targetDir, longName);
-    Files.writeString(partFile, "new content");
+    Files.writeString(partFile, "new content", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 
     Path result = service.finalizeDownload(
         partFile, targetDir, longName);
