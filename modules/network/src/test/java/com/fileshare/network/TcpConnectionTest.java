@@ -48,6 +48,17 @@ class TcpConnectionTest {
     }
 
     @Test
+    void connectFailsWhenNoServerIsListening() throws IOException {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        int unusedPort;
+        try (ServerSocket temporary = new ServerSocket(0, 1, loopback)) {
+            unusedPort = temporary.getLocalPort();
+        }
+
+        assertThrows(IOException.class, () -> TcpConnection.connect(loopback, unusedPort, 500));
+    }
+
+    @Test
     void exchangesControlMessagesBothWays() throws Exception {
         ProtocolMessage request = ProtocolMessage.request(new FileMetadata("t-1", "a.txt", 3, "a".repeat(64)));
         client.send(request);
@@ -208,4 +219,14 @@ class TcpConnectionTest {
         assertTrue(accepted.isClosed());
         assertThrows(IOException.class, () -> server.rawInput());
     }
+    @Test
+    void receiveFailsAfterPeerClosesMidFrame() throws IOException {
+        client.rawOutput().write(new byte[] {0, 0, 0, 10, 1, 2});
+        client.rawOutput().flush();
+        client.close();
+
+        assertThrows(ProtocolException.class, () -> server.receive());
+        assertTrue(server.isClosed());
+    }
+
 }
