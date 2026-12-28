@@ -542,4 +542,24 @@ class LocalFileServiceTest {
         IllegalArgumentException.class,
         () -> service.partFileFor(dir.resolve("downloads"), ".."));
   }
+
+  
+  @Test
+  void openChunkReaderReadsFileInChunks() throws Exception {
+    LocalFileService service = createService();
+    Path source = dir.resolve("chunks.bin");
+    Files.write(source, new byte[] {1, 2, 3, 4, 5});
+
+    try (var reader = service.openChunkReader(source, 2)) {
+      byte[] buffer = new byte[8];
+
+      assertEquals(2, reader.read(buffer));
+      assertArrayEquals(new byte[] {1, 2}, java.util.Arrays.copyOf(buffer, 2));
+      assertEquals(2, reader.read(buffer));
+      assertArrayEquals(new byte[] {3, 4}, java.util.Arrays.copyOf(buffer, 2));
+      assertEquals(1, reader.read(buffer));
+      assertEquals(5, buffer[0]);
+      assertEquals(-1, reader.read(buffer));
+    }
+  }
 }

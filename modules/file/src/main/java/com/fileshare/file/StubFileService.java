@@ -39,4 +39,9 @@ public class StubFileService implements FileService {
     public void deletePartFile(Path partFile) {
         // No-op: stub does not manage real files.
     }
+
+    @Override
+    public ChunkReader openChunkReader(Path file, int bufferSize) throws IOException {
+        return new FileChunkReader(file, bufferSize);
+    }
 }

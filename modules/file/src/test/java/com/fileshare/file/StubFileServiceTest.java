@@ -28,4 +28,18 @@ class StubFileServiceTest {
     void missingFileIsRejected() {
         assertThrows(IOException.class, () -> new StubFileService().describe(dir.resolve("nope"), "t-1"));
     }
+
+    @Test
+    void openChunkReaderReadsInChunks() throws IOException {
+        Path source = dir.resolve("chunks.bin");
+        Files.write(source, new byte[] {1, 2, 3, 4, 5});
+
+        try (var reader = new StubFileService().openChunkReader(source, 2)) {
+            byte[] buffer = new byte[8];
+            assertEquals(2, reader.read(buffer));
+            assertEquals(2, reader.read(buffer));
+            assertEquals(1, reader.read(buffer));
+            assertEquals(-1, reader.read(buffer));
+        }
+    }
 }
