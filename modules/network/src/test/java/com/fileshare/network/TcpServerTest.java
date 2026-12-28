@@ -14,9 +14,11 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ScheduledFuture;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
@@ -152,6 +154,61 @@ class TcpServerTest {
                     "Server stop should close active client connections");
         } finally {
             releaseHandler.countDown();
+        }
+    }
+    @Test
+    void stopClosesConnectionsWithQueuedHandlers() throws Exception {
+        ExecutorService acceptExecutor = Executors.newSingleThreadExecutor();
+        AtomicInteger submissions = new AtomicInteger();
+        AtomicReference<FutureTask<Void>> queuedHandler = new AtomicReference<>();
+        CountDownLatch handlerQueued = new CountDownLatch(1);
+
+        TaskRunner controlledRunner = new TaskRunner() {
+            @Override
+            public Future<?> submit(Runnable task) {
+                if (submissions.getAndIncrement() == 0) {
+                    return acceptExecutor.submit(task);
+                }
+                FutureTask<Void> queued = new FutureTask<>(task, null);
+                queuedHandler.set(queued);
+                handlerQueued.countDown();
+                return queued;
+            }
+
+            @Override
+            public ScheduledFuture<?> scheduleAtFixedRate(
+                    Runnable task, long initialDelayMs, long periodMs) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void shutdown() {
+                acceptExecutor.shutdownNow();
+            }
+        };
+
+        TcpServer queuedServer = new TcpServer(0, controlledRunner);
+        try {
+            queuedServer.start(connection -> {
+                throw new AssertionError("Queued handler must not execute");
+            });
+
+            try (TcpConnection client = TcpConnection.connect(
+                    InetAddress.getLoopbackAddress(), queuedServer.boundPort(), 2000)) {
+                assertTrue(handlerQueued.await(2, TimeUnit.SECONDS));
+                assertTrue(queuedHandler.get() != null);
+                assertTrue(!queuedHandler.get().isDone());
+
+                queuedServer.stop();
+
+                assertEquals(-1, client.rawInput().read(),
+                        "Server shutdown should close a queued connection");
+                assertTrue(!queuedHandler.get().isDone(),
+                        "Queued handler should not have started");
+            }
+        } finally {
+            queuedServer.stop();
+            controlledRunner.shutdown();
         }
     }
 }
