@@ -12,6 +12,7 @@ import com.fileshare.contracts.protocol.ProtocolMessage;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -45,6 +46,17 @@ class TcpConnectionTest {
     void shutDown() {
         client.close();
         server.close();
+    }
+
+    @Test
+    void connectFailsWhenNoServerIsListening() throws IOException {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        int unusedPort;
+        try (ServerSocket temporary = new ServerSocket(0, 1, loopback)) {
+            unusedPort = temporary.getLocalPort();
+        }
+
+        assertThrows(ConnectException.class, () -> TcpConnection.connect(loopback, unusedPort, 500));
     }
 
     @Test
@@ -161,6 +173,26 @@ class TcpConnectionTest {
     }
 
     @Test
+    void garbageFrameClosesConnection() throws IOException {
+        client.rawOutput().write(new byte[] {0, 0, 0, 1, 0});
+        client.rawOutput().flush();
+
+        assertThrows(ProtocolException.class, () -> server.receive());
+        assertTrue(server.isClosed());
+        assertTrue(accepted.isClosed());
+    }
+
+    @Test
+    void oversizedFrameLengthClosesConnection() throws IOException {
+        // 65,537 bytes: one byte above MAX_FRAME_BYTES.
+        client.rawOutput().write(new byte[] {0, 1, 0, 1});
+        client.rawOutput().flush();
+
+        assertThrows(ProtocolException.class, () -> server.receive());
+        assertTrue(server.isClosed());
+        assertTrue(accepted.isClosed());
+    }
+    @Test
     void receiveFailsAfterPeerCloses() {
         client.close();
         assertThrows(EOFException.class, () -> server.receive());
@@ -195,6 +227,14 @@ class TcpConnectionTest {
     }
 
     @Test
+    void receiveTimesOutAndClosesConnection() throws IOException {
+        server.setReadTimeout(100);
+
+        assertThrows(SocketTimeoutException.class, () -> server.receive());
+        assertTrue(server.isClosed());
+        assertTrue(accepted.isClosed());
+    }
+    @Test
     void readTimesOut() throws IOException {
         server.setReadTimeout(100);
         assertThrows(SocketTimeoutException.class, () -> server.rawInput().read());
@@ -208,4 +248,14 @@ class TcpConnectionTest {
         assertTrue(accepted.isClosed());
         assertThrows(IOException.class, () -> server.rawInput());
     }
+    @Test
+    void receiveFailsAfterPeerClosesMidFrame() throws IOException {
+        client.rawOutput().write(new byte[] {0, 0, 0, 10, 1, 2});
+        client.rawOutput().flush();
+        client.close();
+
+        assertThrows(ProtocolException.class, () -> server.receive());
+        assertTrue(server.isClosed());
+    }
+
 }

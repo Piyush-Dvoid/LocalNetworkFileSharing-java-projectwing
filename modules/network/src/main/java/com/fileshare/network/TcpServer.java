@@ -9,6 +9,8 @@ import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +29,7 @@ public class TcpServer {
     private final TaskRunner executor;
     private ServerSocket serverSocket;
     private Future<?> acceptLoop;
+    private final Set<TcpConnection> activeConnections = ConcurrentHashMap.newKeySet();
 
     public TcpServer(int port, TaskRunner executor) {
         this.port = port;
@@ -66,6 +69,8 @@ public class TcpServer {
         } catch (IOException | ExecutionException | TimeoutException e) {
             LOG.log(Level.WARNING, "TCP server did not stop cleanly", e);
         } finally {
+            activeConnections.forEach(TcpConnection::close);
+            activeConnections.clear();
             serverSocket = null;
             acceptLoop = null;
         }
@@ -92,9 +97,11 @@ public class TcpServer {
 
     private void dispatch(Socket socket, Consumer<PeerConnection> handler) throws IOException {
         TcpConnection connection = TcpConnection.accept(socket);
+        activeConnections.add(connection);
         try {
             executor.submit(() -> handle(connection, handler));
         } catch (RuntimeException e) {
+            activeConnections.remove(connection);
             connection.close();
             LOG.log(Level.WARNING, "Could not schedule connection handler", e);
         }
@@ -107,6 +114,7 @@ public class TcpServer {
             LOG.log(Level.WARNING, "Connection handler failed", e);
         } finally {
             connection.close();
+            activeConnections.remove(connection);
         }
     }
 }
