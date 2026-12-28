@@ -61,6 +61,16 @@ class SimulatedTransferEngineTest {
         }
 
         @Override
+        public void rollbackFinalizedDownload(Path finalizedFile) {
+            // No-op for this test implementation.
+        }
+
+        @Override
+        public void confirmFinalizedDownload(Path finalizedFile) {
+            // No-op for this test implementation.
+        }
+
+        @Override
         public void deletePartFile(Path partFile) {
             // No-op for this test implementation.
         }

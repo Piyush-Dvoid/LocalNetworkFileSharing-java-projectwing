@@ -36,6 +36,16 @@ public class StubFileService implements FileService {
     }
 
     @Override
+    public void rollbackFinalizedDownload(Path finalizedFile) {
+        // No-op: stub does not manage real files.
+    }
+
+    @Override
+    public void confirmFinalizedDownload(Path finalizedFile) {
+        // No-op: stub does not manage real files.
+    }
+
+    @Override
     public void deletePartFile(Path partFile) {
         // No-op: stub does not manage real files.
     }

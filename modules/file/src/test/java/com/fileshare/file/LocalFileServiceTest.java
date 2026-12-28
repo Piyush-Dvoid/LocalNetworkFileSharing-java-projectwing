@@ -84,8 +84,158 @@ class LocalFileServiceTest {
     assertEquals("hello.txt", result.getFileName().toString());
     assertEquals("hello world", Files.readString(result));
     assertFalse(Files.exists(partFile));
+    service.confirmFinalizedDownload(result);
     try (var files = Files.list(targetDir)) {
       assertEquals(List.of(result), files.toList());
+    }
+  }
+
+  @Test
+  void rollbackFinalizedDownloadDeletesPublishedFile() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+
+    Path partFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(
+        partFile,
+        "hello world",
+        StandardOpenOption.WRITE,
+        LinkOption.NOFOLLOW_LINKS);
+
+    Path finalizedFile = service.finalizeDownload(
+        partFile, targetDir, "hello.txt");
+
+    assertTrue(Files.exists(finalizedFile));
+
+    service.rollbackFinalizedDownload(finalizedFile);
+
+    assertFalse(Files.exists(finalizedFile));
+
+    try (var files = Files.list(targetDir)) {
+      assertEquals(0, files.count());
+    }
+  }
+
+  @Test
+  void rollbackFinalizedDownloadPreservesReplacementFile() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+
+    Path partFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(
+        partFile,
+        "original download",
+        StandardOpenOption.WRITE,
+        LinkOption.NOFOLLOW_LINKS);
+
+    Path finalizedFile = service.finalizeDownload(
+        partFile, targetDir, "hello.txt");
+
+    Files.delete(finalizedFile);
+    Files.writeString(finalizedFile, "replacement content");
+
+    service.rollbackFinalizedDownload(finalizedFile);
+
+    assertTrue(Files.exists(finalizedFile));
+    assertEquals("replacement content", Files.readString(finalizedFile));
+  }
+
+  @Test
+  void confirmFinalizedDownloadKeepsPublishedFile() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+
+    Path partFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(
+        partFile,
+        "verified download",
+        StandardOpenOption.WRITE,
+        LinkOption.NOFOLLOW_LINKS);
+
+    Path finalizedFile = service.finalizeDownload(
+        partFile, targetDir, "hello.txt");
+
+    service.confirmFinalizedDownload(finalizedFile);
+
+    assertTrue(Files.exists(finalizedFile));
+    assertEquals("verified download", Files.readString(finalizedFile));
+
+    try (var files = Files.list(targetDir)) {
+      assertEquals(List.of(finalizedFile), files.toList());
+    }
+  }
+
+  @Test
+  void confirmationFailureRetainsCleanupTrackingForRetry() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+    Path partFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(partFile, "verified download", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+
+    Path finalizedFile = service.finalizeDownload(partFile, targetDir, "hello.txt");
+
+    // A nonempty private directory reliably causes directory deletion to fail,
+    // even on Windows and when tests run with elevated filesystem permissions.
+    Path ownershipDir;
+    try (var files = Files.list(targetDir)) {
+      ownershipDir = files.filter(Files::isDirectory).findFirst().orElseThrow();
+    }
+    Path blocker = Files.writeString(ownershipDir.resolve("blocker"), "unrelated data");
+
+    IOException failure = assertThrows(IOException.class,
+        () -> service.confirmFinalizedDownload(finalizedFile));
+    assertTrue(failure.getMessage().contains("Unable to release finalized download ownership"));
+    assertEquals("verified download", Files.readString(finalizedFile));
+    assertEquals("unrelated data", Files.readString(blocker));
+    assertFalse(Files.exists(ownershipDir.resolve("original")));
+    assertTrue(Files.isDirectory(ownershipDir));
+
+    Files.delete(blocker);
+    service.confirmFinalizedDownload(finalizedFile);
+    service.confirmFinalizedDownload(finalizedFile); // Idempotent after cleanup.
+
+    assertFalse(Files.exists(ownershipDir));
+    assertFalse(Files.exists(partFile));
+    assertEquals("verified download", Files.readString(finalizedFile));
+    try (var files = Files.list(targetDir)) {
+      assertEquals(List.of(finalizedFile), files.toList());
+    }
+  }
+
+  @Test
+  void rollbackFailureRetainsCleanupTrackingAndPreservesReplacementOnRetry() throws Exception {
+    LocalFileService service = createService();
+    Path targetDir = dir.resolve("downloads");
+    Path partFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(partFile, "download", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+    Path finalizedFile = service.finalizeDownload(partFile, targetDir, "hello.txt");
+
+    Path ownershipDir;
+    try (var files = Files.list(targetDir)) {
+      ownershipDir = files.filter(Files::isDirectory).findFirst().orElseThrow();
+    }
+    Path blocker = Files.writeString(ownershipDir.resolve("blocker"), "unrelated data");
+
+    assertThrows(IOException.class, () -> service.rollbackFinalizedDownload(finalizedFile));
+    assertFalse(Files.exists(finalizedFile));
+    assertFalse(Files.exists(ownershipDir.resolve("original")));
+
+    // The name remains reserved while the old cleanup is pending.
+    Path nextPartFile = service.partFileFor(targetDir, "hello.txt");
+    Files.writeString(nextPartFile, "next download", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+    Path nextFile = service.finalizeDownload(nextPartFile, targetDir, "hello.txt");
+    assertNotEquals(finalizedFile, nextFile);
+    service.confirmFinalizedDownload(nextFile);
+
+    Files.writeString(finalizedFile, "replacement", StandardOpenOption.CREATE_NEW);
+    Files.delete(blocker);
+    service.rollbackFinalizedDownload(finalizedFile);
+
+    assertFalse(Files.exists(ownershipDir));
+    assertEquals("replacement", Files.readString(finalizedFile));
+    assertEquals("next download", Files.readString(nextFile));
+    try (var files = Files.list(targetDir)) {
+      assertEquals(Set.of(finalizedFile, nextFile), new HashSet<>(files.toList()));
     }
   }
 
@@ -144,9 +294,13 @@ class LocalFileServiceTest {
       for (Path file : finalizedFiles) {
         assertTrue(Files.exists(file));
         actualContents.add(Files.readString(file));
+        service.confirmFinalizedDownload(file);
       }
 
       assertEquals(downloadCount, actualContents.size());
+      try (var files = Files.list(targetDir)) {
+        assertEquals(finalizedFiles, new HashSet<>(files.toList()));
+      }
 
       for (int i = 0; i < downloadCount; i++) {
         assertTrue(actualContents.contains("download-content-" + i));
@@ -177,6 +331,10 @@ class LocalFileServiceTest {
     assertNotEquals(existingFile, result);
     assertEquals("original content", Files.readString(existingFile));
     assertEquals("new content", Files.readString(result));
+    service.confirmFinalizedDownload(result);
+    try (var files = Files.list(targetDir)) {
+      assertEquals(2, files.count());
+    }
   }
 
   @Test
@@ -303,6 +461,10 @@ class LocalFileServiceTest {
     assertTrue(Files.isDirectory(targetDir));
     assertTrue(Files.exists(result));
     assertEquals("hello world", Files.readString(result));
+    service.confirmFinalizedDownload(result);
+    try (var files = Files.list(targetDir)) {
+      assertEquals(List.of(result), files.toList());
+    }
   }
 
   @Test
@@ -365,6 +527,11 @@ class LocalFileServiceTest {
     assertEquals("original", Files.readString(targetDir.resolve("hello.txt")));
     assertEquals("first download", Files.readString(firstResult));
     assertEquals("second download", Files.readString(secondResult));
+    service.confirmFinalizedDownload(firstResult);
+    service.confirmFinalizedDownload(secondResult);
+    try (var files = Files.list(targetDir)) {
+      assertEquals(3, files.count());
+    }
   }
 
   @Test
@@ -483,6 +650,10 @@ class LocalFileServiceTest {
     assertEquals("original", Files.readString(targetDir.resolve("hello.txt")));
     assertEquals("first duplicate", Files.readString(targetDir.resolve("hello (1).txt")));
     assertEquals("new content", Files.readString(result));
+    service.confirmFinalizedDownload(result);
+    try (var files = Files.list(targetDir)) {
+      assertEquals(3, files.count());
+    }
   }
 
   @Test
@@ -532,6 +703,10 @@ class LocalFileServiceTest {
     assertTrue(filenameBytes <= 255);
     assertEquals("original", Files.readString(existingFile));
     assertEquals("new content", Files.readString(result));
+    service.confirmFinalizedDownload(result);
+    try (var files = Files.list(targetDir)) {
+      assertEquals(2, files.count());
+    }
   }
 
   @Test

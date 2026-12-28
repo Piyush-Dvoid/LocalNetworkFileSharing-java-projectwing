@@ -27,9 +27,28 @@ public interface FileService {
 
     /**
      * Moves a verified .part file to its final name without overwriting existing
-     * files; returns the final path.
+     * files; returns the final path. The caller must subsequently confirm or
+     * roll back that path using the same service instance.
      */
     Path finalizeDownload(Path partFile, Path targetDir, String untrustedFileName) throws IOException;
+
+    /**
+     * Removes a finalized download if it is still owned by this service.
+     * If cleanup fails, retry this operation with the same path and instance.
+     *
+     * @throws IOException if rollback cannot be completed safely
+     */
+    void rollbackFinalizedDownload(Path finalizedFile) throws IOException;
+
+    /**
+     * Confirms a finalized download and releases its temporary ownership
+     * tracking while keeping the published file. If cleanup fails, retry this
+     * operation with the same path and instance; do not roll back a confirmed
+     * transfer merely because its temporary ownership cleanup failed.
+     *
+     * @throws IOException if ownership tracking cannot be released
+     */
+    void confirmFinalizedDownload(Path finalizedFile) throws IOException;
 
     /**
      * Deletes a temporary .part file if it exists.
