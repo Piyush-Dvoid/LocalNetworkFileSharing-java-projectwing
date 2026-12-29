@@ -24,17 +24,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +65,7 @@ class NetworkTransferEngineTest {
     private volatile CountDownLatch readGate;
     private volatile int pauseAtRead = 1;
     private volatile int closedChunkReaders;
+    private final AtomicInteger openedChunkReaders = new AtomicInteger();
     private final AtomicInteger outstandingTransferWorkers = new AtomicInteger();
     private final Set<Socket> trackedSockets = ConcurrentHashMap.newKeySet();
     private volatile int receiverSoTimeoutMs;
@@ -106,6 +108,116 @@ class NetworkTransferEngineTest {
         assertEquals(expected, session.file().sha256());
         assertEquals(expected, received.file().sha256());
         assertEquals(expected, sendStore.find(session.transferId()).orElseThrow().snapshot().file().sha256());
+    }
+
+    @Test
+    void rejectsRequestExceedingMaxFileSizeBeforeAnyBytesAreSent() throws Exception {
+        receiver.stop();
+        receiver = engine(receiveStore, receiverTransport, 5_000, data.length - 1L, path -> Long.MAX_VALUE);
+        AtomicBoolean handlerCalled = new AtomicBoolean();
+        Path target = dir.resolve("in");
+        receiver.setIncomingRequestHandler((file, from) -> {
+            handlerCalled.set(true);
+            return ApprovalDecision.accept(target);
+        });
+        receiver.start();
+        peer = Peer.manual("127.0.0.1", receiverTransport.boundPort(), "receiver");
+
+        TransferSession sent = sender.send(peer, source);
+
+        await(sent, sendStore);
+        TransferSession received = receiveStore.find(sent.transferId()).orElseThrow();
+        await(received, receiveStore);
+        assertEquals(TransferStatus.REJECTED, sent.status());
+        assertEquals("file too large", sent.message().orElseThrow());
+        assertEquals(TransferStatus.REJECTED, received.status());
+        assertEquals("file too large", received.message().orElseThrow());
+        assertFalse(handlerCalled.get());
+        assertEquals(0, openedChunkReaders.get());
+        assertFalse(Files.exists(target));
+        assertCancellationResourcesReleased();
+    }
+
+    @Test
+    void allowsRequestAtExactMaxFileSizeLimit() throws Exception {
+        receiver.stop();
+        receiver = engine(receiveStore, receiverTransport, 5_000, data.length, path -> Long.MAX_VALUE);
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
+        receiver.start();
+        peer = Peer.manual("127.0.0.1", receiverTransport.boundPort(), "receiver");
+
+        TransferSession sent = sender.send(peer, source);
+
+        await(sent, sendStore);
+        TransferSession received = receiveStore.find(sent.transferId()).orElseThrow();
+        await(received, receiveStore);
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertArrayEquals(data, Files.readAllBytes(dir.resolve("in").resolve("source.bin")));
+    }
+
+    @Test
+    void zeroMaxFileSizeMeansUnlimited() throws Exception {
+        receiver.stop();
+        receiver = engine(receiveStore, receiverTransport, 5_000, 0L, path -> Long.MAX_VALUE);
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
+        receiver.start();
+        peer = Peer.manual("127.0.0.1", receiverTransport.boundPort(), "receiver");
+
+        TransferSession sent = sender.send(peer, source);
+
+        await(sent, sendStore);
+        TransferSession received = receiveStore.find(sent.transferId()).orElseThrow();
+        await(received, receiveStore);
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertArrayEquals(data, Files.readAllBytes(dir.resolve("in").resolve("source.bin")));
+    }
+
+    @Test
+    void rejectsRequestWhenUsableSpaceIsInsufficientBeforeAnyBytesAreSent() throws Exception {
+        receiver.stop();
+        AtomicReference<Path> checkedDirectory = new AtomicReference<>();
+        receiver = engine(receiveStore, receiverTransport, 5_000, 0L, path -> {
+            checkedDirectory.set(path);
+            return data.length - 1L;
+        });
+        Path target = dir.resolve("in");
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(target));
+        receiver.start();
+        peer = Peer.manual("127.0.0.1", receiverTransport.boundPort(), "receiver");
+
+        TransferSession sent = sender.send(peer, source);
+
+        await(sent, sendStore);
+        TransferSession received = receiveStore.find(sent.transferId()).orElseThrow();
+        await(received, receiveStore);
+        assertEquals(TransferStatus.REJECTED, sent.status());
+        assertEquals("not enough disk space", sent.message().orElseThrow());
+        assertEquals(TransferStatus.REJECTED, received.status());
+        assertEquals("not enough disk space", received.message().orElseThrow());
+        assertEquals(target, checkedDirectory.get());
+        assertEquals(0, openedChunkReaders.get());
+        assertEmpty(target);
+        assertCancellationResourcesReleased();
+    }
+
+    @Test
+    void allowsRequestWhenUsableSpaceExactlyMatchesFileSize() throws Exception {
+        receiver.stop();
+        receiver = engine(receiveStore, receiverTransport, 5_000, 0L, path -> data.length);
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
+        receiver.start();
+        peer = Peer.manual("127.0.0.1", receiverTransport.boundPort(), "receiver");
+
+        TransferSession sent = sender.send(peer, source);
+
+        await(sent, sendStore);
+        TransferSession received = receiveStore.find(sent.transferId()).orElseThrow();
+        await(received, receiveStore);
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertArrayEquals(data, Files.readAllBytes(dir.resolve("in").resolve("source.bin")));
     }
 
     @Test
@@ -439,6 +551,13 @@ class NetworkTransferEngineTest {
 
     private NetworkTransferEngine engine(InMemoryTransferStore store, TransferTransport transport, long timeoutMs) {
         AppConfig config = AppConfig.defaults();
+        return engine(store, transport, timeoutMs, config.maxFileSizeBytes(), path -> Long.MAX_VALUE);
+    }
+
+    private NetworkTransferEngine engine(InMemoryTransferStore store, TransferTransport transport, long timeoutMs,
+                                         long maxFileSizeBytes,
+                                         NetworkTransferEngine.FreeSpaceSupplier freeSpaceSupplier) {
+        AppConfig config = AppConfig.defaults();
         TaskRunner runner = new TaskRunner() {
             @Override public Future<?> submit(Runnable task) {
                 outstandingTransferWorkers.incrementAndGet();
@@ -454,7 +573,8 @@ class NetworkTransferEngineTest {
             }
             @Override public void shutdown() { pool.shutdownNow(); }
         };
-        return new NetworkTransferEngine(config, runner, store, new TestFiles(), transport, timeoutMs);
+        return new NetworkTransferEngine(config, runner, store, new TestFiles(), transport, timeoutMs,
+                maxFileSizeBytes, freeSpaceSupplier);
     }
 
     private void assertCancellationResourcesReleased() {
@@ -496,6 +616,7 @@ class NetworkTransferEngineTest {
         }
 
         @Override public ChunkReader openChunkReader(Path file, int size) throws IOException {
+            openedChunkReaders.incrementAndGet();
             ChunkReader reader = shared.openChunkReader(file, size);
             return new ChunkReader() {
                 private int reads;
