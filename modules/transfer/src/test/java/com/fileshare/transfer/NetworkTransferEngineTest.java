@@ -24,6 +24,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -58,6 +61,10 @@ class NetworkTransferEngineTest {
     private volatile CountDownLatch describeGate;
     /** When set, the sender's file reader waits for this after its first chunk. */
     private volatile CountDownLatch readGate;
+    private volatile int pauseAtRead = 1;
+    private volatile int closedChunkReaders;
+    private final AtomicInteger outstandingTransferWorkers = new AtomicInteger();
+    private final Set<Socket> trackedSockets = ConcurrentHashMap.newKeySet();
     private volatile int receiverSoTimeoutMs;
     /** When set, polling never sees the sender, so only the last check before answering can. */
     private volatile boolean blindPolling;
@@ -92,6 +99,28 @@ class NetworkTransferEngineTest {
         String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         assertEquals(expected, session.file().sha256());
         assertEquals(expected, sendStore.find(session.transferId()).orElseThrow().snapshot().file().sha256());
+    }
+
+    @Test
+    void cancellingCompletedTransferIsANoOp() throws Exception {
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
+
+        TransferSession sent = sender.send(peer, source);
+        await(sent, sendStore);
+        TransferSession received = receiveStore.all().get(0);
+        await(received, receiveStore);
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        Path receivedFile = dir.resolve("in").resolve("source.bin");
+        assertArrayEquals(data, Files.readAllBytes(receivedFile));
+
+        sender.cancel(sent.transferId());
+        receiver.cancel(received.transferId());
+
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertTrue(Files.exists(receivedFile));
+        assertArrayEquals(data, Files.readAllBytes(receivedFile));
     }
 
     @Test
@@ -154,6 +183,7 @@ class NetworkTransferEngineTest {
 
         await(session, sendStore);
         assertEquals(TransferStatus.FAILED, session.status());
+        assertCancellationResourcesReleased();
     }
 
     @Test
@@ -181,8 +211,29 @@ class NetworkTransferEngineTest {
         assertEquals(TransferStatus.CANCELLED, session.status());
         assertEquals(TransferStatus.FAILED, received.status());
         assertEmpty(dir.resolve("in"));
+        assertTrue(closedChunkReaders > 0, "Sender chunk reader was not closed");
+        assertCancellationResourcesReleased();
     }
 
+    @Test
+    void senderCancelNearCompletionLeavesNoPartFile() throws Exception {
+        pauseAtRead = 3;
+        TransferSession session = startAndPauseMidTransfer();
+        TransferSession received = receiveStore.all().get(0);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (received.progress().transferredBytes() < 3L * 64 * 1024
+                && System.nanoTime() < deadline) {
+            sleep(10);
+        }
+        assertTrue(received.progress().transferredBytes() >= 3L * 64 * 1024);
+        sender.cancel(session.transferId());
+        await(received, receiveStore);
+        assertEquals(TransferStatus.CANCELLED, session.status());
+        assertEquals(TransferStatus.FAILED, received.status());
+        assertEmpty(dir.resolve("in"));
+        assertTrue(closedChunkReaders > 0, "Sender chunk reader was not closed");
+        assertCancellationResourcesReleased();
+    }
     @Test
     void receiverCancelDuringDownloadLeavesNoPartFile() throws Exception {
         TransferSession session = startAndPauseMidTransfer();
@@ -195,6 +246,7 @@ class NetworkTransferEngineTest {
         await(session, sendStore);
         assertEquals(TransferStatus.CANCELLED, received.status());
         assertEquals(TransferStatus.FAILED, session.status());
+        assertCancellationResourcesReleased();
     }
 
     @Test
@@ -364,7 +416,15 @@ class NetworkTransferEngineTest {
     private NetworkTransferEngine engine(InMemoryTransferStore store, TransferTransport transport, long timeoutMs) {
         AppConfig config = AppConfig.defaults();
         TaskRunner runner = new TaskRunner() {
-            @Override public Future<?> submit(Runnable task) { return pool.submit(task); }
+            @Override public Future<?> submit(Runnable task) {
+                outstandingTransferWorkers.incrementAndGet();
+                try {
+                    return pool.submit(() -> { try { task.run(); } finally { outstandingTransferWorkers.decrementAndGet(); } });
+                } catch (RuntimeException e) {
+                    outstandingTransferWorkers.decrementAndGet();
+                    throw e;
+                }
+            }
             @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, long delay, long period) {
                 throw new UnsupportedOperationException();
             }
@@ -373,11 +433,19 @@ class NetworkTransferEngineTest {
         return new NetworkTransferEngine(config, runner, store, new TestFiles(), transport, timeoutMs);
     }
 
+    private void assertCancellationResourcesReleased() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while ((outstandingTransferWorkers.get() != 0 || trackedSockets.stream().anyMatch(socket -> !socket.isClosed())) && System.nanoTime() < deadline) { sleep(10); }
+        assertEquals(0, outstandingTransferWorkers.get(), "Transfer workers remain active");
+        assertTrue(trackedSockets.stream().allMatch(Socket::isClosed), "Accepted sockets remain open");
+    }
+
     private static void await(TransferSession session, InMemoryTransferStore store) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!session.status().isTerminal() && System.nanoTime() < deadline) {
             sleep(10);
         }
+        assertTrue(session.status().isTerminal(), "Transfer did not reach a terminal state before timeout");
     }
 
     private static void sleep(long ms) {
@@ -409,14 +477,18 @@ class NetworkTransferEngineTest {
                 private int reads;
 
                 @Override public int read(byte[] destination) throws IOException {
-                    if (reads++ == 1) {
+                    if (reads++ == pauseAtRead) {
                         pass(readGate);
                     }
                     return reader.read(destination);
                 }
 
                 @Override public void close() throws IOException {
-                    reader.close();
+                    try {
+                        reader.close();
+                    } finally {
+                        closedChunkReaders++;
+                    }
                 }
             };
         }
@@ -454,6 +526,7 @@ class NetworkTransferEngineTest {
                     try {
                         Socket socket = opened.accept();
                         socket.setSoTimeout(receiverSoTimeoutMs);
+                        trackedSockets.add(socket);
                         pool.submit(() -> handler.accept(new UploadDownloadLoopbackTest.SocketConnection(socket) {
                             @Override public boolean awaitIncoming(int timeoutMs) throws IOException {
                                 return !(blindPolling && timeoutMs > 1) && super.awaitIncoming(timeoutMs);
@@ -477,7 +550,9 @@ class NetworkTransferEngineTest {
         }
 
         @Override public PeerConnection connect(InetAddress address, int port, int timeoutMs) throws IOException {
-            return new UploadDownloadLoopbackTest.SocketConnection(new Socket(address, port));
+            Socket socket = new Socket(address, port);
+            trackedSockets.add(socket);
+            return new UploadDownloadLoopbackTest.SocketConnection(socket);
         }
 
         @Override public int boundPort() { return server.getLocalPort(); }
