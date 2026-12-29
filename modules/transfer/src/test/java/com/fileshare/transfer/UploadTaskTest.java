@@ -50,6 +50,7 @@ class UploadTaskTest {
         new UploadTask(session, connection, file(data), 4, store, files).run();
 
         assertEquals(TransferStatus.COMPLETED, session.status());
+        assertEquals("SHA-256 verified", session.message().orElse(""));
         assertArrayEquals(data, connection.bytes.toByteArray());
         assertEquals(data.length, session.progress().transferredBytes());
         assertEquals(MessageType.TRANSFER_COMPLETE, connection.sent.get(0).type());
@@ -63,6 +64,19 @@ class UploadTaskTest {
         new UploadTask(session, connection, file(data), 4, store, files).run();
 
         assertEquals(TransferStatus.FAILED, session.status());
+        assertTrue(session.message().orElse("").contains("integrity check failed"));
+        assertTrue(connection.closed);
+    }
+
+    @Test
+    void failsWhenReceiverReturnsOkTrueWithMismatchedHash() throws Exception {
+        TransferSession session = session();
+        Fake connection = new Fake(new ProtocolMessage(MessageType.HASH_RESULT, "t1",
+                Map.of("ok", "true", "calculatedSha256", "0".repeat(64))));
+        new UploadTask(session, connection, file(data), 4, store, files).run();
+
+        assertEquals(TransferStatus.FAILED, session.status());
+        assertTrue(session.message().orElse("").contains("integrity check failed"));
         assertTrue(connection.closed);
     }
 

@@ -141,7 +141,17 @@ public class NetworkTransferEngine implements TransferEngine {
     private void upload(Active transfer, Peer peer, Path file) {
         TransferSession session = transfer.session;
         try {
+            synchronized (session) {
+                if (session.status() == TransferStatus.PENDING) {
+                    session.setMessage("Preparing/Hashing");
+                }
+            }
             if (!store.transition(session, TransferStatus.CONNECTING)) {
+                synchronized (session) {
+                    if ("Preparing/Hashing".equals(session.message().orElse(null))) {
+                        session.setMessage(null);
+                    }
+                }
                 return;
             }
             FileMetadata offered = files.describe(file, session.transferId());
@@ -149,10 +159,15 @@ public class NetworkTransferEngine implements TransferEngine {
                 throw new IOException("File changed before it could be sent");
             }
             session.updateHash(offered);
-            store.publish(session);
-            if (session.status().isTerminal()) {
-                return;
+            synchronized (session) {
+                if ("Preparing/Hashing".equals(session.message().orElse(null))) {
+                    session.setMessage(null);
+                }
+                if (session.status().isTerminal()) {
+                    return;
+                }
             }
+            store.publish(session);
             try (PeerConnection connection =
                          transport.connect(peer.address(), peer.tcpPort(), CONNECT_TIMEOUT_MS)) {
                 transfer.connection = connection;

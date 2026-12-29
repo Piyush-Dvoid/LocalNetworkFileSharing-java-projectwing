@@ -9,7 +9,6 @@ import com.fileshare.contracts.model.TransferDirection;
 import com.fileshare.contracts.model.TransferSession;
 import com.fileshare.contracts.model.TransferStatus;
 import com.fileshare.contracts.port.FileService;
-import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -74,6 +73,8 @@ class UploadDownloadLargeFileTest {
 
         assertEquals(TransferStatus.COMPLETED, sending.status());
         assertEquals(TransferStatus.COMPLETED, receiving.status());
+        assertEquals("SHA-256 verified", sending.message().orElse(""));
+        assertEquals("SHA-256 verified", receiving.message().orElse(""));
         assertEquals(SIZE, receiving.progress().transferredBytes());
         assertEquals(-1, Files.mismatch(source, target.resolve("f.bin")));
     }

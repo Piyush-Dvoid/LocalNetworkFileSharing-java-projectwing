@@ -27,6 +27,7 @@ import java.util.HexFormat;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -94,10 +95,16 @@ class NetworkTransferEngineTest {
         TransferSession session = sender.send(peer, source);
 
         await(session, sendStore);
+        TransferSession received = receiveStore.find(session.transferId()).orElseThrow();
+        await(received, receiveStore);
         assertEquals(TransferStatus.COMPLETED, session.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertEquals("SHA-256 verified", session.message().orElse(""));
+        assertEquals("SHA-256 verified", received.message().orElse(""));
         assertArrayEquals(data, Files.readAllBytes(dir.resolve("in").resolve("source.bin")));
         String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         assertEquals(expected, session.file().sha256());
+        assertEquals(expected, received.file().sha256());
         assertEquals(expected, sendStore.find(session.transferId()).orElseThrow().snapshot().file().sha256());
     }
 
@@ -190,14 +197,30 @@ class NetworkTransferEngineTest {
     void sendReturnsBeforeTheFileIsHashed() throws Exception {
         receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
         describeGate = new CountDownLatch(1);
+        AtomicReference<String> hashingMessage = new AtomicReference<>();
+        CountDownLatch hashingStarted = new CountDownLatch(1);
+        sendStore.addListener(changed -> {
+            if (changed.status() == TransferStatus.CONNECTING) {
+                hashingMessage.compareAndSet(null, changed.message().orElse(null));
+                hashingStarted.countDown();
+            }
+        });
 
         TransferSession session = sender.send(peer, source);
-        boolean finishedEarly = session.status().isTerminal();
-        describeGate.countDown();
+        boolean finishedEarly;
+        try {
+            finishedEarly = session.status().isTerminal();
+            assertTrue(hashingStarted.await(5, TimeUnit.SECONDS));
+            assertEquals("Preparing/Hashing", hashingMessage.get());
+            assertEquals(TransferStatus.CONNECTING, session.status());
+        } finally {
+            describeGate.countDown();
+        }
 
         await(session, sendStore);
         assertFalse(finishedEarly);
         assertEquals(TransferStatus.COMPLETED, session.status());
+        assertEquals("SHA-256 verified", session.message().orElse(""));
     }
 
     @Test
@@ -234,6 +257,7 @@ class NetworkTransferEngineTest {
         assertTrue(closedChunkReaders > 0, "Sender chunk reader was not closed");
         assertCancellationResourcesReleased();
     }
+
     @Test
     void receiverCancelDuringDownloadLeavesNoPartFile() throws Exception {
         TransferSession session = startAndPauseMidTransfer();

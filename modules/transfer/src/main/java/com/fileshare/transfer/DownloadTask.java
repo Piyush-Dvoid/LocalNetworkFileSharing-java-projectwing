@@ -146,6 +146,9 @@ public class DownloadTask implements Runnable {
 
             try {
                 completion = connection.receive();
+                if (completion.type() == MessageType.TRANSFER_COMPLETE) {
+                    completion.validate();
+                }
             } catch (com.fileshare.contracts.protocol.ProtocolException exception) {
                 throw new IOException(
                         "Failed to receive transfer completion message",
@@ -169,10 +172,11 @@ public class DownloadTask implements Runnable {
                 throw new CancellationException("Transfer is no longer active");
             }
 
-            String calculatedHash = HexFormat.of().formatHex(digest.digest());
+            byte[] calculatedBytes = digest.digest();
+            String calculatedHash = HexFormat.of().formatHex(calculatedBytes);
             String expectedHash = session.file().sha256();
 
-            if (!calculatedHash.equals(expectedHash)) {
+            if (!hashesEqual(calculatedBytes, expectedHash)) {
 
                 fail("integrity check failed");
 
@@ -198,6 +202,8 @@ public class DownloadTask implements Runnable {
                             session.transferId(),
                             true,
                             calculatedHash));
+
+            session.setMessage("SHA-256 verified");
 
             if (!transitionTo(TransferStatus.COMPLETED)) {
                 throw new IllegalStateException(
@@ -244,6 +250,26 @@ public class DownloadTask implements Runnable {
                 connection.close();
             }
         }
+    }
+
+    private static boolean hashesEqual(byte[] calculatedBytes, String expectedHex) {
+        if (!isLowerHex64(expectedHex)) {
+            return false;
+        }
+        return MessageDigest.isEqual(calculatedBytes, HexFormat.of().parseHex(expectedHex));
+    }
+
+    private static boolean isLowerHex64(String value) {
+        if (value == null || value.length() != 64) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            char c = value.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void confirmCompletedDownload(Path finalizedFile) throws IOException {

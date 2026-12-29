@@ -3,6 +3,7 @@ package com.fileshare.transfer;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fileshare.contracts.model.FileMetadata;
 import com.fileshare.contracts.model.TransferDirection;
@@ -28,6 +29,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -69,7 +72,55 @@ class UploadDownloadLoopbackTest {
 
         assertEquals(TransferStatus.COMPLETED, sending.status());
         assertEquals(TransferStatus.COMPLETED, receiving.status());
+        assertEquals("SHA-256 verified", sending.message().orElse(""));
+        assertEquals("SHA-256 verified", receiving.message().orElse(""));
         assertArrayEquals(data, Files.readAllBytes(target.resolve("f.bin")));
+    }
+
+    @Test
+    @Timeout(10)
+    void corruptedBytesInFlightFailBothSidesAndDeletePartFile() throws Exception {
+        byte[] data = new byte[100_000];
+        new Random(34).nextBytes(data);
+        Path source = Files.write(dir.resolve("source.bin"), data);
+        Path target = Files.createDirectory(dir.resolve("received"));
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+        FileMetadata metadata = new FileMetadata("t2", "f.bin", data.length, hash);
+
+        InMemoryTransferStore sendStore = new InMemoryTransferStore();
+        InMemoryTransferStore receiveStore = new InMemoryTransferStore();
+        TransferSession sending = new TransferSession(metadata, null, TransferDirection.UPLOAD);
+        TransferSession receiving = new TransferSession(metadata, null, TransferDirection.DOWNLOAD);
+        sendStore.register(sending);
+        receiveStore.register(receiving);
+        FileService files = new LocalFiles();
+        AtomicBoolean corrupted = new AtomicBoolean(false);
+
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                Socket client = new Socket(server.getInetAddress(), server.getLocalPort());
+                Socket accepted = server.accept()) {
+            Thread download = new Thread(new DownloadTask(
+                    receiving, new SocketConnection(accepted), files, target, 4096, receiveStore));
+            download.start();
+            new UploadTask(sending, new SocketConnection(client), source, 4096, sendStore, files,
+                    (buffer, length) -> {
+                        if (corrupted.compareAndSet(false, true) && length > 0) {
+                            buffer[0] ^= 0xFF;
+                        }
+                    }).run();
+            download.join(5000);
+            assertFalse(download.isAlive());
+        }
+
+        assertTrue(corrupted.get());
+        assertEquals(TransferStatus.FAILED, sending.status());
+        assertEquals(TransferStatus.FAILED, receiving.status());
+        assertTrue(receiving.message().orElse("").contains("integrity check failed"));
+        assertTrue(sending.message().orElse("").contains("integrity check failed"));
+        assertFalse(Files.exists(target.resolve("f.bin")));
+        try (Stream<Path> entries = Files.list(target)) {
+            assertTrue(entries.findAny().isEmpty(), "Corrupt .part file must be deleted");
+        }
     }
 
     /** Test-only framing; transfer must not depend on the network module. */
