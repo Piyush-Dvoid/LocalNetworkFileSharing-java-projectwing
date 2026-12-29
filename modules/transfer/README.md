@@ -14,6 +14,17 @@ Switch backend: `backend.engine=network` in `config/pipeline.properties`.
 `simulated.step_ms` sets the speed of the simulation (0 = instant, used by tests).
 Depends on: `contracts` only (it gets transport and file service through the ports in `BackendContext`).
 
+## Concurrent transfers
+
+There is no setting in `pipeline.properties` for this. The limit is the shared `TaskExecutor` pool: 16 worker
+threads and a queue of 100 tasks (see `modules/concurrency/README.md`).
+
+- The accept loop and other background tasks use the same pool, so fewer than 16 transfers run at once.
+- An upload uses one worker. An extra upload stays `PENDING` until a worker is free. If the queue is full, it is `FAILED`.
+- A download uses one worker, plus a second one for the approval prompt until the user answers.
+- Known limit: if many requests arrive together, their handlers can occupy every worker. Prompts then cannot run and
+  the requests are rejected after the approval timeout.
+
 ## Transfer store lifecycle policy
 
 - Status transitions are validated against the transfer lifecycle.
