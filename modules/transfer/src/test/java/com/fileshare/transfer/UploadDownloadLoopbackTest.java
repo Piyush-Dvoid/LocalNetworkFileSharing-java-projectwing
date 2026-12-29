@@ -73,7 +73,7 @@ class UploadDownloadLoopbackTest {
     }
 
     /** Test-only framing; transfer must not depend on the network module. */
-    static final class SocketConnection implements PeerConnection {
+    static class SocketConnection implements PeerConnection {
         private final Socket socket;
 
         SocketConnection(Socket socket) {
@@ -93,7 +93,7 @@ class UploadDownloadLoopbackTest {
         }
 
         @Override public ProtocolMessage receive() throws IOException {
-            DataInputStream in = new DataInputStream(socket.getInputStream());
+            DataInputStream in = new DataInputStream(input());
             MessageType type = MessageType.valueOf(in.readUTF());
             String transferId = in.readUTF();
             Map<String, String> fields = new HashMap<>();
@@ -103,7 +103,33 @@ class UploadDownloadLoopbackTest {
             return new ProtocolMessage(type, transferId, fields);
         }
 
-        @Override public InputStream rawInput() throws IOException { return socket.getInputStream(); }
+        private InputStream buffered;
+
+        private synchronized InputStream input() throws IOException {
+            if (buffered == null) {
+                buffered = new java.io.BufferedInputStream(socket.getInputStream());
+            }
+            return buffered;
+        }
+
+        @Override public boolean awaitIncoming(int timeoutMs) throws IOException {
+            InputStream in = input();
+            int previous = socket.getSoTimeout();
+            socket.setSoTimeout(timeoutMs);
+            try {
+                in.mark(1);
+                if (in.read() >= 0) {
+                    in.reset();
+                }
+                return true;
+            } catch (java.net.SocketTimeoutException e) {
+                return false;
+            } finally {
+                socket.setSoTimeout(previous);
+            }
+        }
+
+        @Override public InputStream rawInput() throws IOException { return input(); }
         @Override public OutputStream rawOutput() throws IOException { return socket.getOutputStream(); }
         @Override public String remoteDescription() { return "loopback"; }
 

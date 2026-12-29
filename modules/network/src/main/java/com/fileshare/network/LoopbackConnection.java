@@ -63,6 +63,26 @@ final class LoopbackConnection implements PeerConnection {
     }
 
     @Override
+    public boolean awaitIncoming(int timeoutMs) throws IOException {
+        if (timeoutMs <= 0) {
+            throw new IllegalArgumentException("timeoutMs must be positive");
+        }
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (inbox.isEmpty()) {
+            if (System.nanoTime() - deadline >= 0) {
+                return false;
+            }
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted while waiting for the peer", e);
+            }
+        }
+        return true;
+    }
+
+    @Override
     public InputStream rawInput() {
         return rawIn.input;
     }

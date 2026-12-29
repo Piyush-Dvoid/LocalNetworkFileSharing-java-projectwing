@@ -30,6 +30,8 @@ public final class TransferEngineRegistry {
         register("simulated", simulated);
         register("default", simulated);
         register("network", ctx ->
-                new NetworkTransferEngine(ctx.config(), ctx.executor(), ctx.transfers(), ctx.files(), ctx.transport()));
+                new NetworkTransferEngine(ctx.config(), ctx.executor(), ctx.transfers(), ctx.files(), ctx.transport(),
+                        ctx.intOption("network.approval_timeout_ms",
+                                (int) NetworkTransferEngine.DEFAULT_APPROVAL_TIMEOUT_MS)));
     }
 }

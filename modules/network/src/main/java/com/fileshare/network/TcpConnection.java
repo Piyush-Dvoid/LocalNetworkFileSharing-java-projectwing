@@ -145,6 +145,30 @@ public class TcpConnection implements PeerConnection {
     }
 
     @Override
+    public boolean awaitIncoming(int timeoutMs) throws IOException {
+        if (timeoutMs <= 0) {
+            throw new IllegalArgumentException("timeoutMs must be positive");
+        }
+        synchronized (in) {
+            ensureOpen();
+            socket.setSoTimeout(timeoutMs);
+            try {
+                in.mark(1);
+                if (in.read() >= 0) {
+                    in.reset();
+                }
+                return true;
+            } catch (SocketTimeoutException e) {
+                return false;
+            } finally {
+                if (!socket.isClosed()) {
+                    socket.setSoTimeout(inactivityTimeoutMs);
+                }
+            }
+        }
+    }
+
+    @Override
     public InputStream rawInput() throws IOException {
         ensureOpen();
         return in;

@@ -57,6 +57,19 @@ abstract class AbstractTransportTest {
     }
 
     @Test
+    void awaitIncomingDoesNotConsume() throws Exception {
+        BlockingQueue<PeerConnection> accepted = startServer();
+        try (PeerConnection client = newClientTransport().connect(InetAddress.getLoopbackAddress(), server.boundPort(), 2000)) {
+            PeerConnection serverSide = accepted.poll(5, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertFalse(serverSide.awaitIncoming(50));
+            ProtocolMessage cancel = ProtocolMessage.cancel("t-1", "stop");
+            client.send(cancel);
+            org.junit.jupiter.api.Assertions.assertTrue(serverSide.awaitIncoming(2000));
+            assertEquals(cancel, serverSide.receive());
+        }
+    }
+
+    @Test
     void streamsRawBytesUntilClose() throws Exception {
         BlockingQueue<PeerConnection> accepted = startServer();
         byte[] data = new byte[200_000];

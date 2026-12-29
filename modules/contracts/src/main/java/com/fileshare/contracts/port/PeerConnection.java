@@ -18,6 +18,16 @@ public interface PeerConnection extends AutoCloseable {
     /** Blocks until the next message arrives. Throws {@link ProtocolException} for malformed input. */
     ProtocolMessage receive() throws IOException, ProtocolException;
 
+    /**
+     * Waits up to {@code timeoutMs} (positive) for the peer to send something or close, without consuming anything, so
+     * that a following {@link #receive()} or raw read sees all of it.
+     *
+     * @return false if nothing happened in time
+     */
+    default boolean awaitIncoming(int timeoutMs) throws IOException {
+        throw new UnsupportedOperationException("awaitIncoming is not supported");
+    }
+
     /** Raw stream of file bytes coming from the peer. */
     InputStream rawInput() throws IOException;
 

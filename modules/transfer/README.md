@@ -6,7 +6,7 @@ The transfer layer: public engine API, transfer registry (store), upload/downloa
 |---|---|
 | `InMemoryTransferStore` | working - validated transitions, throttled events and finished-session cleanup |
 | `SimulatedTransferEngine` | working - default backend `simulated`: realistic status + progress events, no bytes moved |
-| `NetworkTransferEngine` | STUB - the real backend `network` |
+| `NetworkTransferEngine` | working - the real backend `network` |
 | `UploadTask`, `DownloadTask` | working - stream files in chunks and verify SHA-256; to be used by `NetworkTransferEngine` |
 | `TransferEngineRegistry` | working - `simulated`, `default`, `network` |
 

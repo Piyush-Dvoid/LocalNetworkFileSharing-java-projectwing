@@ -9,7 +9,7 @@ import java.util.Optional;
  */
 public final class TransferSession {
 
-    private final FileMetadata file;
+    private volatile FileMetadata file;
     private final Peer peer;
     private final TransferDirection direction;
     private final TransferProgress progress;
@@ -29,6 +29,19 @@ public final class TransferSession {
         this.progress = Objects.requireNonNull(progress, "progress");
         this.status = Objects.requireNonNull(status, "status");
         this.message = message;
+    }
+
+    /**
+     * Replaces the metadata once the file has been hashed. Only the hash may differ: the ID, name and size identify
+     * the transfer and drive its progress.
+     */
+    public synchronized void updateHash(FileMetadata hashed) {
+        Objects.requireNonNull(hashed, "hashed");
+        if (!hashed.transferId().equals(file.transferId()) || !hashed.fileName().equals(file.fileName())
+                || hashed.sizeBytes() != file.sizeBytes()) {
+            throw new IllegalArgumentException("Only the hash may change");
+        }
+        this.file = hashed;
     }
 
     /** Returns an independent snapshot of this session and its current progress. */
