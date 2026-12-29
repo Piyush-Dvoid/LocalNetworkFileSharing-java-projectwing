@@ -58,6 +58,7 @@ class NetworkTransferEngineTest {
     private volatile CountDownLatch describeGate;
     /** When set, the sender's file reader waits for this after its first chunk. */
     private volatile CountDownLatch readGate;
+    private volatile int pauseAtRead = 1;
     private volatile int receiverSoTimeoutMs;
     /** When set, polling never sees the sender, so only the last check before answering can. */
     private volatile boolean blindPolling;
@@ -183,6 +184,23 @@ class NetworkTransferEngineTest {
         assertEmpty(dir.resolve("in"));
     }
 
+    @Test
+    void senderCancelNearCompletionLeavesNoPartFile() throws Exception {
+        pauseAtRead = 3;
+        TransferSession session = startAndPauseMidTransfer();
+        TransferSession received = receiveStore.all().get(0);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (received.progress().transferredBytes() < 3L * 64 * 1024
+                && System.nanoTime() < deadline) {
+            sleep(10);
+        }
+        assertTrue(received.progress().transferredBytes() >= 3L * 64 * 1024);
+        sender.cancel(session.transferId());
+        await(received, receiveStore);
+        assertEquals(TransferStatus.CANCELLED, session.status());
+        assertEquals(TransferStatus.FAILED, received.status());
+        assertEmpty(dir.resolve("in"));
+    }
     @Test
     void receiverCancelDuringDownloadLeavesNoPartFile() throws Exception {
         TransferSession session = startAndPauseMidTransfer();
@@ -409,7 +427,7 @@ class NetworkTransferEngineTest {
                 private int reads;
 
                 @Override public int read(byte[] destination) throws IOException {
-                    if (reads++ == 1) {
+                    if (reads++ == pauseAtRead) {
                         pass(readGate);
                     }
                     return reader.read(destination);
