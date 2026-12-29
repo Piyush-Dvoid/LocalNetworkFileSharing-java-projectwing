@@ -59,6 +59,7 @@ class NetworkTransferEngineTest {
     /** When set, the sender's file reader waits for this after its first chunk. */
     private volatile CountDownLatch readGate;
     private volatile int pauseAtRead = 1;
+    private volatile int closedChunkReaders;
     private volatile int receiverSoTimeoutMs;
     /** When set, polling never sees the sender, so only the last check before answering can. */
     private volatile boolean blindPolling;
@@ -93,6 +94,28 @@ class NetworkTransferEngineTest {
         String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         assertEquals(expected, session.file().sha256());
         assertEquals(expected, sendStore.find(session.transferId()).orElseThrow().snapshot().file().sha256());
+    }
+
+    @Test
+    void cancellingCompletedTransferIsANoOp() throws Exception {
+        receiver.setIncomingRequestHandler((file, from) -> ApprovalDecision.accept(dir.resolve("in")));
+
+        TransferSession sent = sender.send(peer, source);
+        await(sent, sendStore);
+        TransferSession received = receiveStore.all().get(0);
+        await(received, receiveStore);
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        Path receivedFile = dir.resolve("in").resolve("source.bin");
+        assertArrayEquals(data, Files.readAllBytes(receivedFile));
+
+        sender.cancel(sent.transferId());
+        receiver.cancel(received.transferId());
+
+        assertEquals(TransferStatus.COMPLETED, sent.status());
+        assertEquals(TransferStatus.COMPLETED, received.status());
+        assertTrue(Files.exists(receivedFile));
+        assertArrayEquals(data, Files.readAllBytes(receivedFile));
     }
 
     @Test
@@ -182,6 +205,7 @@ class NetworkTransferEngineTest {
         assertEquals(TransferStatus.CANCELLED, session.status());
         assertEquals(TransferStatus.FAILED, received.status());
         assertEmpty(dir.resolve("in"));
+        assertTrue(closedChunkReaders > 0, "Sender chunk reader was not closed");
     }
 
     @Test
@@ -200,6 +224,7 @@ class NetworkTransferEngineTest {
         assertEquals(TransferStatus.CANCELLED, session.status());
         assertEquals(TransferStatus.FAILED, received.status());
         assertEmpty(dir.resolve("in"));
+        assertTrue(closedChunkReaders > 0, "Sender chunk reader was not closed");
     }
     @Test
     void receiverCancelDuringDownloadLeavesNoPartFile() throws Exception {
@@ -396,6 +421,7 @@ class NetworkTransferEngineTest {
         while (!session.status().isTerminal() && System.nanoTime() < deadline) {
             sleep(10);
         }
+        assertTrue(session.status().isTerminal(), "Transfer did not reach a terminal state before timeout");
     }
 
     private static void sleep(long ms) {
@@ -434,7 +460,11 @@ class NetworkTransferEngineTest {
                 }
 
                 @Override public void close() throws IOException {
-                    reader.close();
+                    try {
+                        reader.close();
+                    } finally {
+                        closedChunkReaders++;
+                    }
                 }
             };
         }
