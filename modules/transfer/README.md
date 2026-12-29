@@ -7,7 +7,7 @@ The transfer layer: public engine API, transfer registry (store), upload/downloa
 | `InMemoryTransferStore` | working - validated transitions, throttled events and finished-session cleanup |
 | `SimulatedTransferEngine` | working - default backend `simulated`: realistic status + progress events, no bytes moved |
 | `NetworkTransferEngine` | STUB - the real backend `network` |
-| `UploadTask`, `DownloadTask` | STUBS used by `NetworkTransferEngine` |
+| `UploadTask`, `DownloadTask` | working - stream files in chunks and verify SHA-256; to be used by `NetworkTransferEngine` |
 | `TransferEngineRegistry` | working - `simulated`, `default`, `network` |
 
 Switch backend: `backend.engine=network` in `config/pipeline.properties`.
@@ -24,3 +24,17 @@ Depends on: `contracts` only (it gets transport and file service through the por
 - Finished sessions can be explicitly pruned with `removeFinished(Duration)`. `Duration.ZERO` clears all finished sessions.
 - Cleanup also runs opportunistically when a new session is registered.
 - No background cleanup thread is created.
+
+## 1 GiB transfer test (opt-in)
+
+`UploadDownloadLargeFileTest` sends 1 GiB from `UploadTask` to `DownloadTask` over a loopback socket with a 64 MB
+heap. It is skipped in normal builds and CI, and needs about 2 GiB of free disk. It uses a test-only file service and
+message framing, so it does not cover the `file` or `network` modules.
+
+Run it from the repository root (keep the quotes, PowerShell needs them):
+
+```
+mvn -B -pl modules/transfer -am test "-Dtest=UploadDownloadLargeFileTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-DlargeTransfer=true" "-DargLine=-Xmx64m"
+```
+
+Check that the output shows `Tests run: 1` with `Skipped: 0`.
