@@ -115,6 +115,7 @@ and run `make demo` again. See [docs/adding-a-module.md](docs/adding-a-module.md
 - [Wire protocol (v1 — AGREED)](docs/protocol.md)
 - [How to Add or Implement a Module](docs/adding-a-module.md)
 - [Demo checklist](docs/demo-checklist.md)
+- [Security Review](docs/security.md) - mitigations, resource limits and known risks
 - [Architecture Decision Records](docs/decisions/):
   - [ADR-001: Contracts module as the only shared dependency](docs/decisions/ADR-001-contracts-module.md)
   - [ADR-002: Registries and config-driven backends](docs/decisions/ADR-002-registries-and-pipeline-config.md)
