@@ -39,7 +39,7 @@ public class UdpDiscoveryService implements DiscoveryService {
         this(config, directory, executor, null, null);
     }
 
-    UdpDiscoveryService(
+    public UdpDiscoveryService(
             AppConfig config,
             PeerDirectory directory,
             TaskRunner executor,
