@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.function.Function;
 import java.util.logging.Logger;
 
 /**
@@ -48,14 +49,23 @@ public final class PipelineFactory {
         }
         Path settingsFile = configDir.resolve("app.properties");
         AppConfig config = Files.isRegularFile(settingsFile) ? AppConfig.load(settingsFile) : AppConfig.defaults();
-        return create(options, config);
+        return create(config, options);
     }
 
     public static AppContext create(Properties options) {
-        return create(options, AppConfig.defaults());
+        return create(AppConfig.defaults(), options);
     }
 
-    private static AppContext create(Properties options, AppConfig config) {
+    public static AppContext create(AppConfig config, Properties options) {
+        return create(config, options, null);
+    }
+
+    public static AppContext create(
+            AppConfig config,
+            Properties options,
+            Function<BackendContext, DiscoveryService> discoveryFactory) {
+        java.util.Objects.requireNonNull(config, "config must not be null");
+        java.util.Objects.requireNonNull(options, "options must not be null");
         DiscoveryRegistry.reset();
         DiscoveryRegistry.registerDefaults();
         TransportRegistry.reset();
@@ -73,7 +83,9 @@ public final class PipelineFactory {
         ctx = ctx.withTransport(transport);
         FileService files = FileServiceRegistry.get(backend(options, "files"), ctx);
         ctx = ctx.withFiles(files);
-        DiscoveryService discovery = DiscoveryRegistry.get(backend(options, "discovery"), ctx);
+        DiscoveryService discovery = discoveryFactory != null
+                ? discoveryFactory.apply(ctx)
+                : DiscoveryRegistry.get(backend(options, "discovery"), ctx);
         TransferEngine engine = TransferEngineRegistry.get(backend(options, "engine"), ctx);
 
         return new AppContext(config, executor, peers, transfers, transport, files, discovery, engine);
