@@ -12,6 +12,11 @@ import com.fileshare.discovery.UdpDiscoveryService;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -303,6 +308,129 @@ class PipelineIntegrationTest {
         return bytes;
     }
 
+
+    @Test
+    void boundsWorkersAndRecoversAfterConnectionFlood() throws Exception {
+        try (Apps apps = startApps()) {
+            List<Socket> clients = new java.util.ArrayList<>();
+            int rejected = 0;
+            try {
+                for (int i = 0; i < 150; i++) {
+                    Socket client = new Socket();
+                    try {
+                        client.connect(new InetSocketAddress(
+                                InetAddress.getLoopbackAddress(),
+                                apps.receiver.config().tcpPort()), 1_000);
+                        client.setSoTimeout(10);
+                        clients.add(client);
+                    } catch (java.io.IOException failure) {
+                        client.close();
+                    }
+                }
+                Thread.sleep(750);
+                for (Socket client : clients) {
+                    try {
+                        if (client.getInputStream().read() == -1) rejected++;
+                    } catch (java.net.SocketTimeoutException ignored) {
+                        // Handler is active or queued.
+                    }
+                }
+                long workers = Thread.getAllStackTraces().keySet().stream()
+                        .filter(Thread::isAlive)
+                        .filter(t -> t.getName().startsWith("fileshare-worker-"))
+                        .count();
+                assertTrue(workers <= 32, "Worker count must remain bounded");
+                assertTrue(rejected > 0, "Excess connections should be rejected");
+            } finally {
+                for (Socket client : clients) {
+                    try { client.close(); } catch (java.io.IOException ignored) { }
+                }
+            }
+            Thread.sleep(500);
+            try (Socket recovered = new Socket()) {
+                recovered.connect(new InetSocketAddress(
+                        InetAddress.getLoopbackAddress(),
+                        apps.receiver.config().tcpPort()), 2_000);
+                recovered.setSoTimeout(2_000);
+                recovered.getOutputStream().write(rawTransferRequest(
+                        UUID.randomUUID().toString(), "../recovery.txt", "1", "0".repeat(64)));
+                recovered.getOutputStream().flush();
+                assertEquals(-1, recovered.getInputStream().read(),
+                        "Server should recover and safely reject a new request");
+            }
+        }
+    }
+    @Test
+    void rejectsMaliciousTransferRequestsOverRealTcp() throws Exception {
+        try (Apps apps = startApps()) {
+            AtomicInteger approvalCalls = new AtomicInteger();
+            apps.receiver.engine().setIncomingRequestHandler((file, from) -> {
+                approvalCalls.incrementAndGet();
+                return ApprovalDecision.accept(apps.receiver.config().downloadDir());
+            });
+
+            String validHash = "0".repeat(64);
+            String[][] invalidRequests = {
+                {"../escape.txt", "1", validHash},
+                {"/absolute-escape.txt", "1", validHash},
+                {"C:\\\\escape.txt", "1", validHash},
+                {"bad" + (char) 0 + "name.txt", "1", validHash},
+                {"negative.bin", "-1", validHash},
+                {"overflow.bin", "9223372036854775808", validHash},
+                {"bad-hash.bin", "1", "not-a-sha256"}
+            };
+
+            for (String[] request : invalidRequests) {
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(
+                            InetAddress.getLoopbackAddress(),
+                            apps.receiver.config().tcpPort()), 2_000);
+                    socket.setSoTimeout(2_000);
+                    DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                    out.write(rawTransferRequest(
+                            UUID.randomUUID().toString(), request[0], request[1], request[2]));
+                    out.flush();
+                    assertEquals(-1, socket.getInputStream().read(),
+                            "Server should close connection for invalid request: " + request[0]);
+                }
+            }
+
+            assertEquals(0, approvalCalls.get(),
+                    "Invalid requests must never reach the approval handler");
+            Path downloads = apps.receiver.config().downloadDir();
+            if (Files.exists(downloads)) {
+                try (var entries = Files.list(downloads)) {
+                    assertTrue(entries.findAny().isEmpty(),
+                            "Invalid requests must not create final or temporary download files");
+                }
+            }
+            assertFalse(Files.exists(tempDir.resolve("escape.txt")),
+                    "Traversal request must not create a file outside the download directory");
+        }
+    }
+
+    private static byte[] rawTransferRequest(
+            String transferId, String fileName, String sizeBytes, String sha256) throws Exception {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (DataOutputStream frame = new DataOutputStream(buffer)) {
+            frame.writeByte(2);
+            frame.writeUTF(transferId);
+            frame.writeShort(3);
+            frame.writeUTF("fileName");
+            frame.writeUTF(fileName);
+            frame.writeUTF("sha256");
+            frame.writeUTF(sha256);
+            frame.writeUTF("sizeBytes");
+            frame.writeUTF(sizeBytes);
+        }
+        byte[] body = buffer.toByteArray();
+        ByteArrayOutputStream packet = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(packet)) {
+            out.writeInt(body.length);
+            out.write(body);
+        }
+        return packet.toByteArray();
+    }
     private record Apps(AppContext sender, AppContext receiver) implements AutoCloseable {
         @Override
         public void close() {

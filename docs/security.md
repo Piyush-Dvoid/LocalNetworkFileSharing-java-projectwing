@@ -1,4 +1,4 @@
-﻿# Security Review (v1)
+# Security Review (v1)
 
 ## Security model
 
@@ -71,8 +71,7 @@ sensitive information over untrusted networks.
 
 ## Automated regression coverage
 
-The following existing automated tests exercise the security controls described
-above. These are existing regression tests, not newly added tests in this PR.
+The following automated tests exercise the security controls described above, including network-facing malicious-request and connection-flood regression tests.
 
 ### Input validation and filesystem safety
 - `ValidationUtilsTest`: `rejectsTraversalAndDrivePaths`,
@@ -104,6 +103,7 @@ above. These are existing regression tests, not newly added tests in this PR.
 - `TcpServerTest`: `stopClosesActiveClientConnections`,
   `stopClosesConnectionsWithQueuedHandlers`,
   `keepsAcceptingAfterHandlerFails`.
+- `PipelineIntegrationTest`: `boundsWorkersAndRecoversAfterConnectionFlood`.
 
 ### Transfer approval and cleanup
 - `NetworkTransferEngineTest`: `rejectsRequestExceedingMaxFileSizeBeforeAnyBytesAreSent`,
@@ -113,11 +113,12 @@ above. These are existing regression tests, not newly added tests in this PR.
   `receiverCancelDuringDownloadLeavesNoPartFile`,
   `senderDisconnectWhileAwaitingApprovalFails`,
   `truncatedMessageWhileAwaitingApprovalFails`.
-- `PipelineIntegrationTest`: `rejectsIncomingTransfer`,
+- `PipelineIntegrationTest`: `rejectsMaliciousTransferRequestsOverRealTcp`,
+  `rejectsIncomingTransfer`,
   `cancellationReachesReceiver`,
   `failsWhenFileChangesAfterTransferOffer`,
   `completesTwoConcurrentTransfers`.
 
 ### Verification
 The full Maven reactor verification completed successfully on 2027-01-01:
-`mvn -B verify` — all 10 modules successful, with no test failures or errors.
+`mvn -B verify` - all 10 modules successful, with no test failures or errors.
