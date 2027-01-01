@@ -82,6 +82,18 @@
     -fx-text-fill: #173d7a;
 }
 
+.peer-list .list-cell:offline {
+    -fx-text-fill: #748095;
+}
+
+.peer-list .list-cell:offline:selected {
+    -fx-text-fill: #485a75;
+}
+
+.peer-error {
+    -fx-text-fill: #b42318;
+}
+
 .status-bar {
     -fx-alignment: center-left;
     -fx-padding: 10px 14px;

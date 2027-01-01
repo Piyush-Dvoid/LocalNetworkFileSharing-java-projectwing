@@ -35,7 +35,7 @@ import java.util.List;
 public class MainController {
 
     private final UiServices services;
-    private final ObservableList<String> peers = FXCollections.observableArrayList();
+    private final DeviceController devices;
     private final ObservableList<String> transfers = FXCollections.observableArrayList();
     private final Label status = new Label();
     private final Label address = new Label("IPv4  Checking…");
@@ -54,6 +54,7 @@ public class MainController {
 
     public MainController(UiServices services) {
         this.services = services;
+        devices = new DeviceController(services.peers(), services.config().tcpPort());
     }
 
     public Parent createView() {
@@ -78,15 +79,15 @@ public class MainController {
         refresh.setOnSucceeded(null);
         refresh.setOnFailed(null);
         refresh.cancel();
+        devices.stop();
     }
 
     private void display(Snapshot snapshot) {
-        if (!peers.equals(snapshot.peers())) peers.setAll(snapshot.peers());
         if (!transfers.equals(snapshot.transfers())) transfers.setAll(snapshot.transfers());
         address.setText(addressLabel(snapshot.addresses()));
         interfaces.setText(String.join("\n", snapshot.addresses()));
         address.setTooltip(snapshot.addresses().isEmpty() ? null : interfaces);
-        status.setText(peers.size() + " devices   ·   " + transfers.size() + " active transfers");
+        status.setText(devices.count() + " devices   ·   " + transfers.size() + " active transfers");
     }
 
     private Parent createHeader() {
@@ -114,12 +115,11 @@ public class MainController {
     }
 
     private Parent createContent() {
-        ListView<String> peerList = new ListView<>(peers);
-        peerList.setPlaceholder(new Label("No devices discovered yet"));
         ListView<String> transferList = new ListView<>(transfers);
+        transferList.getStyleClass().add("dashboard-list");
         transferList.setPlaceholder(new Label("No active transfers"));
 
-        VBox peerPanel = createPanel("Devices", peerList);
+        VBox peerPanel = createPanel("Devices", devices.createView());
         VBox transferPanel = createPanel("Active transfers", transferList);
         SplitPane content = new SplitPane(peerPanel, transferPanel);
         content.setOrientation(Orientation.HORIZONTAL);
@@ -129,10 +129,10 @@ public class MainController {
         return content;
     }
 
-    private VBox createPanel(String title, ListView<String> list) {
+    private VBox createPanel(String title, Region list) {
         Label heading = new Label(title);
         heading.getStyleClass().add("section-title");
-        list.getStyleClass().add("dashboard-list");
+
         VBox panel = new VBox(10, heading, list);
         panel.setMinWidth(220);
         panel.getStyleClass().add("dashboard-panel");
@@ -147,16 +147,12 @@ public class MainController {
         return bar;
     }
 
-    record Snapshot(List<String> peers, List<String> transfers, List<String> addresses) {}
+    record Snapshot(List<String> transfers, List<String> addresses) {}
 
     static Snapshot snapshot(UiServices services) {
-        List<String> devices = services.peers().snapshot().stream()
-                .map(peer -> peer.deviceName() + "   " + peer.address().getHostAddress()
-                        + ":" + peer.tcpPort() + "   " + peer.status())
-                .toList();
         List<String> active = services.transfers().active().stream()
                 .map(MainController::transferSummary).toList();
-        return new Snapshot(devices, active, localAddresses());
+        return new Snapshot(active, localAddresses());
     }
 
     // The contracts expose no selected route. Identify adapters without guessing which one is in use.
