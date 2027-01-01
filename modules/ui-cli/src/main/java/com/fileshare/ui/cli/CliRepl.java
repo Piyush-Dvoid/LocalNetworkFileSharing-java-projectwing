@@ -12,6 +12,9 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -69,6 +72,8 @@ public class CliRepl {
         switch (cmd) {
             case "help" -> help();
             case "peers" -> peers();
+            case "addpeer" -> addPeer(line);
+            case "listen" -> listen();
             case "send" -> send(parts);
             case "transfers" -> transfers();
             case "cancel" -> cancel(parts);
@@ -83,6 +88,8 @@ public class CliRepl {
 
     private void help() {
         out.println("  peers                     list discovered devices");
+        out.println("  addpeer <ip> <port> [name] add a device manually");
+        out.println("  listen                    show this device's IP and TCP port");
         out.println("  send <peer# | name> <file> send a file to a device");
         out.println("  transfers                 list transfers with progress");
         out.println("  cancel <transfer#>        cancel a running transfer");
@@ -102,6 +109,46 @@ public class CliRepl {
         }
     }
 
+    private void addPeer(String line) {
+        String[] args = line.trim().split("\\s+", 4);
+        if (args.length < 3) {
+            out.println("Usage: addpeer <ip> <port> [name]");
+            return;
+        }
+        try {
+            int port = Integer.parseInt(args[2]);
+            String name = args.length == 4 ? args[3].trim() : args[1];
+            Peer peer = Peer.manual(args[1], port, name);
+            services.peers().upsert(peer);
+            out.printf("Added %s at %s:%d%n", peer.deviceName(), peer.address().getHostAddress(), peer.tcpPort());
+        } catch (IllegalArgumentException e) {
+            out.println("Invalid peer: " + e.getMessage());
+        }
+    }
+
+    private void listen() {
+        int port = services.config().tcpPort();
+        out.println("Share one of these addresses with the other device (TCP port " + port + "):");
+        boolean found = false;
+        try {
+            var interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface network = interfaces.nextElement();
+                if (!network.isUp() || network.isLoopback() || network.isVirtual()) continue;
+                var addresses = network.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress address = addresses.nextElement();
+                    if (address.isLoopbackAddress() || address.isLinkLocalAddress()) continue;
+                    out.printf("  %s%n", address.getHostAddress());
+                    found = true;
+                }
+            }
+        } catch (SocketException e) {
+            out.println("Could not enumerate network interfaces: " + e.getMessage());
+        }
+        if (!found) out.println("No active LAN address found.");
+        out.println("Other device command: addpeer <IP> " + port + " [name]");
+    }
     private void send(String[] parts) {
         if (parts.length < 3) {
             out.println("Usage: send <peer# | name> <file>");
@@ -182,13 +229,18 @@ public class CliRepl {
         return ApprovalDecision.reject("Rejected by user");
     }
 
-    /** Prints a line when a transfer's status changes or it crosses a 25 % boundary. */
+    /** Prints progress, transfer speed and ETA when the status or percentage changes. */
     private void printChange(TransferSession s) {
-        String key = s.status() + ":" + (int) (s.progress().percentage() / 25);
+        var progress = s.progress().progressSnapshot();
+        String key = s.status() + ":" + (int) progress.percentage();
         if (!key.equals(lastPrinted.put(s.transferId(), key))) {
             String reason = s.message().map(m -> " (" + m + ")").orElse("");
-            out.printf("[TRANSFER %s] %s '%s' - %s %.0f%%%s%n", shortId(s), s.direction(), s.file().fileName(), s.status(),
-                    s.progress().percentage(), reason);
+            String eta = progress.etaSeconds() >= 0
+                    ? FormatUtils.formatDuration(progress.etaSeconds()) : "calculating";
+            out.printf("[TRANSFER %s] %s '%s' - %s %.0f%% | %s/%s | %s | ETA %s%s%n",
+                    shortId(s), s.direction(), s.file().fileName(), s.status(), progress.percentage(),
+                    FormatUtils.formatBytes(progress.transferredBytes()), FormatUtils.formatBytes(progress.totalBytes()),
+                    FormatUtils.formatSpeed(progress.bytesPerSecond()), eta, reason);
         }
     }
 

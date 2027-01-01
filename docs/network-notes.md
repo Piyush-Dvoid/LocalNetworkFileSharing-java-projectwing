@@ -1,4 +1,4 @@
-# UDP Discovery Verification — Issue #14
+# UDP Discovery Verification - Issue #14
 
 ## Test Environment
 
@@ -98,3 +98,39 @@ firewall restrictions, VPN interference and virtual adapters.
 
 The repository must retain `backend.discovery=mock`
 as its default configuration.
+
+## Issue #29 - CLI Transfer and Default Mock Demo
+
+### Test Environment
+- Test date: 29 December 2026
+- OS: Windows 11 Home Single Language (10.0.26200)
+- Setup: Two independent CLI processes on one physical laptop.
+- Network: TCP localhost (`127.0.0.1`), port 37021.
+- This was a same-laptop test, NOT a physical two-device LAN test.
+
+### Manual Transfer Results
+- Command: `addpeer 127.0.0.1 37021 First-CLI`
+- Transfer command: `send First-CLI C:\Users\HP\Desktop\test-file.lnk`
+- Transferred file size: approximately 1.4 KB.
+- Source SHA-256: `E87DF8CB999F7640E187AD9B7E19C3212F54E9329E2DA6A4E1493952AD67E618`
+- Received SHA-256: `E87DF8CB999F7640E187AD9B7E19C3212F54E9329E2DA6A4E1493952AD67E618`
+- Result: PASS; source and received hashes match.
+
+### Default Mock Demo
+- `make` was unavailable in the Windows PowerShell environment.
+- Ran the Makefile demo target's equivalent Maven command:
+  `mvn -q -pl apps/fileshare-app exec:java`
+- Default configuration retained:
+  `backend.discovery=mock`
+  `backend.transport=loopback`
+  `backend.files=stub`
+  `backend.engine=simulated`
+- CLI startup: PASS.
+- `help` command: PASS; no duplicate `addpeer` or `listen` entries.
+- `quit` command: PASS.
+- Build/install and demo completed successfully.
+
+### Physical Two-Device Test
+Not performed: only one physical laptop was available.
+The localhost transfer above does not establish physical LAN interoperability.
+Maintainer explicitly approved the same-laptop, two-process test as an exception for Issue #29. This verifies localhost transfer only, not physical LAN interoperability.
