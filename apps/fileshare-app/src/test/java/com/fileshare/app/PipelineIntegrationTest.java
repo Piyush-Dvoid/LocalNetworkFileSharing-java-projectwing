@@ -81,30 +81,90 @@ class PipelineIntegrationTest {
 
     @Test
     void cancellationReachesReceiver() throws Exception {
-        Path source = Files.write(tempDir.resolve("cancel.bin"), data(64_000));
+        Path source = Files.write(tempDir.resolve("cancel.bin"), data(64 * 1024 * 1024));
         CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch releaseHandler = new CountDownLatch(1);
 
         try (Apps apps = startApps()) {
             apps.receiver.engine().setIncomingRequestHandler((file, from) -> {
                 requestReceived.countDown();
                 try {
-                    new CountDownLatch(1).await();
+                    if (!releaseHandler.await(5, TimeUnit.SECONDS)) {
+                        return ApprovalDecision.reject("Test approval timed out");
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    return ApprovalDecision.reject("Test approval interrupted");
                 }
                 return ApprovalDecision.accept(apps.receiver.config().downloadDir());
             });
 
-            Peer peer = awaitPeer(apps.sender, apps.receiver.config().deviceId());
-            TransferSession sent = apps.sender.engine().send(peer, source);
+            try {
+                Peer peer = awaitPeer(apps.sender, apps.receiver.config().deviceId());
+                TransferSession sent = apps.sender.engine().send(peer, source);
 
-            assertTrue(requestReceived.await(5, TimeUnit.SECONDS),
-                    "Receiver did not receive the incoming request");
+                assertTrue(requestReceived.await(5, TimeUnit.SECONDS),
+                        "Receiver did not receive the incoming request");
+                releaseHandler.countDown();
 
-            apps.sender.engine().cancel(sent.transferId());
+                Path downloadDir = apps.receiver.config().downloadDir();
+                await(() -> apps.receiver.transfers().all().stream()
+                                .anyMatch(session -> session.direction()
+                                        == com.fileshare.contracts.model.TransferDirection.DOWNLOAD
+                                        && session.transferId().equals(sent.transferId())
+                                        && session.status() == TransferStatus.RUNNING)
+                                && Files.exists(downloadDir)
+                                && hasNonEmptyPartFile(downloadDir),
+                        "receiver writing a partial download");
 
-            await(() -> sent.status().isTerminal(), "sender cancellation");
-            assertEquals(TransferStatus.CANCELLED, sent.status());
+                apps.sender.engine().cancel(sent.transferId());
+
+                await(() -> sent.status() == TransferStatus.CANCELLED,
+                        "sender cancellation");
+                await(() -> apps.receiver.transfers().find(sent.transferId())
+                                .map(session -> session.status() == TransferStatus.FAILED)
+                                .orElse(false),
+                        "receiver detects cancelled connection as FAILED");
+
+                assertEquals(TransferStatus.CANCELLED, sent.status());
+                assertEquals(TransferStatus.FAILED,
+                        apps.receiver.transfers().find(sent.transferId()).orElseThrow().status());
+
+                await(() -> hasNoIncompleteDownloadFiles(downloadDir),
+                        "receiver incomplete-file cleanup");
+                assertFalse(Files.exists(downloadDir.resolve("cancel.bin")),
+                        "Cancelled download must not be published");
+            } finally {
+                releaseHandler.countDown();
+            }
+        }
+    }
+
+    private static boolean hasNonEmptyPartFile(Path directory) {
+        try (var files = Files.list(directory)) {
+            return files.anyMatch(path -> path.getFileName().toString().endsWith(".part")
+                    && Files.isRegularFile(path)
+                    && fileHasContent(path));
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean hasNoIncompleteDownloadFiles(Path directory) {
+        try (var files = Files.list(directory)) {
+            return files.noneMatch(path ->
+                    path.getFileName().toString().endsWith(".part")
+                            || path.getFileName().toString().startsWith(".fileshare-owner-"));
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean fileHasContent(Path path) {
+        try {
+            return Files.size(path) > 0;
+        } catch (java.io.IOException e) {
+            return false;
         }
     }
 
