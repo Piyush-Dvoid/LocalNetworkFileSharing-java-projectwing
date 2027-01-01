@@ -188,14 +188,16 @@ class DownloadTaskTest {
   void successfulDownloadVerifiesHashAndFinalizesFile() throws Exception {
 
     byte[] data = "Hello from DownloadTask".getBytes();
+    String expectedHash = sha256(data);
 
-    TransferSession session = createSession(data, sha256(data));
+    TransferSession session = createSession(data, expectedHash);
     TestConnection connection = new TestConnection(data, session.transferId());
     TestFileService files = new TestFileService();
 
     runTask(session, connection, files, new InMemoryTransferStore());
 
     assertEquals(TransferStatus.COMPLETED, session.status());
+    assertEquals("SHA-256 verified", session.message().orElse(""));
     assertEquals(data.length, session.progress().transferredBytes());
 
     Path downloadedFile = dir.resolve("payload.bin");
@@ -206,6 +208,7 @@ class DownloadTaskTest {
     assertEquals(1, connection.sent.size());
     assertEquals(MessageType.HASH_RESULT, connection.sent.get(0).type());
     assertEquals("true", connection.sent.get(0).fields().get("ok"));
+    assertEquals(expectedHash, connection.sent.get(0).fields().get("calculatedSha256"));
 
     assertTrue(connection.closed);
     assertFalse(Files.exists(files.lastPartFile));
@@ -265,6 +268,7 @@ class DownloadTaskTest {
   void hashMismatchFailsAndDeletesPartFile() throws Exception {
 
     byte[] data = "Corrupted content".getBytes();
+    String actualHash = sha256(data);
 
     TransferSession session = createSession(data, "0".repeat(64));
     TestConnection connection = new TestConnection(data, session.transferId());
@@ -273,6 +277,7 @@ class DownloadTaskTest {
     runTask(session, connection, files, new InMemoryTransferStore());
 
     assertEquals(TransferStatus.FAILED, session.status());
+    assertEquals("integrity check failed", session.message().orElse(""));
 
     assertFalse(Files.exists(dir.resolve("payload.bin")));
     assertFalse(Files.exists(files.lastPartFile));
@@ -280,6 +285,7 @@ class DownloadTaskTest {
     assertEquals(1, connection.sent.size());
     assertEquals(MessageType.HASH_RESULT, connection.sent.get(0).type());
     assertEquals("false", connection.sent.get(0).fields().get("ok"));
+    assertEquals(actualHash, connection.sent.get(0).fields().get("calculatedSha256"));
 
     assertTrue(connection.closed);
   }
@@ -485,6 +491,7 @@ class DownloadTaskTest {
     runTask(session, connection, files, new InMemoryTransferStore());
 
     assertEquals(TransferStatus.COMPLETED, session.status());
+    assertEquals("SHA-256 verified", session.message().orElse(""));
     assertEquals(0, session.progress().transferredBytes());
     assertEquals(100.0, session.progress().percentage());
 

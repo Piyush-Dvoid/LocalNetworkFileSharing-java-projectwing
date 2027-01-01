@@ -29,18 +29,30 @@ import java.util.Objects;
  */
 public class UploadTask implements Runnable {
 
+    @FunctionalInterface
+    interface InFlightHook {
+        /** Called right before writing {@code length} bytes to the wire; may mutate {@code buffer} in place. */
+        void beforeWrite(byte[] buffer, int length);
+    }
+
     private final TransferSession session;
     private final PeerConnection connection;
     private final Path file;
     private final int bufferSize;
     private final TransferStore store;
     private final FileService fileService;
+    private final InFlightHook inFlightHook;
 
     /**
      * @param fileService used to read {@code file} in chunks
      */
     public UploadTask(TransferSession session, PeerConnection connection, Path file, int bufferSize,
                       TransferStore store, FileService fileService) {
+        this(session, connection, file, bufferSize, store, fileService, null);
+    }
+
+    UploadTask(TransferSession session, PeerConnection connection, Path file, int bufferSize,
+               TransferStore store, FileService fileService, InFlightHook inFlightHook) {
         this.session = Objects.requireNonNull(session, "session");
         this.connection = Objects.requireNonNull(connection, "connection");
         this.store = Objects.requireNonNull(store, "store");
@@ -50,6 +62,7 @@ public class UploadTask implements Runnable {
             throw new IllegalArgumentException("bufferSize must be positive");
         }
         this.bufferSize = bufferSize;
+        this.inFlightHook = inFlightHook;
     }
 
     @Override
@@ -72,6 +85,7 @@ public class UploadTask implements Runnable {
             checkCancelled();
             checkResult(connection.receive());
             checkCancelled();
+            session.setMessage("SHA-256 verified");
             moveTo(TransferStatus.COMPLETED);
         } catch (IOException | ProtocolException | RuntimeException e) {
             boolean cancelled = Thread.currentThread().isInterrupted() || session.status() == TransferStatus.CANCELLED;
@@ -139,8 +153,11 @@ public class UploadTask implements Runnable {
                 if (read > remaining) {
                     throw new IOException("File grew during transfer");
                 }
-                out.write(buffer, 0, read);
                 digest.update(buffer, 0, read);
+                if (inFlightHook != null) {
+                    inFlightHook.beforeWrite(buffer, read);
+                }
+                out.write(buffer, 0, read);
                 session.progress().add(read);
                 store.publish(session);
                 remaining -= read;
@@ -150,20 +167,50 @@ public class UploadTask implements Runnable {
             }
             out.flush();
         }
-        if (!HexFormat.of().formatHex(digest.digest()).equals(session.file().sha256())) {
+        if (!hashesEqual(digest.digest(), session.file().sha256())) {
             throw new IOException("File content changed since it was offered");
         }
         checkCancelled();
     }
 
-    private void checkResult(ProtocolMessage reply) throws IOException {
+    private void checkResult(ProtocolMessage reply) throws IOException, ProtocolException {
         if (reply.type() != MessageType.HASH_RESULT || !reply.transferId().equals(session.transferId())) {
             throw new IOException("Expected HASH_RESULT for this transfer");
         }
-        if (!"true".equals(reply.fields().get("ok"))
-                || !session.file().sha256().equals(reply.fields().get("calculatedSha256"))) {
-            throw new IOException("Receiver could not verify or save the file");
+        reply.validate();
+        if (!reply.hashMatches()
+                || !hashesEqual(session.file().sha256(), reply.calculatedSha256())) {
+            throw new IOException("integrity check failed");
         }
+    }
+
+    private static boolean hashesEqual(byte[] calculatedBytes, String expectedHex) {
+        if (!isLowerHex64(expectedHex)) {
+            return false;
+        }
+        return MessageDigest.isEqual(calculatedBytes, HexFormat.of().parseHex(expectedHex));
+    }
+
+    private static boolean hashesEqual(String expectedHex, String receivedHex) {
+        if (!isLowerHex64(expectedHex) || !isLowerHex64(receivedHex)) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                HexFormat.of().parseHex(expectedHex),
+                HexFormat.of().parseHex(receivedHex));
+    }
+
+    private static boolean isLowerHex64(String value) {
+        if (value == null || value.length() != 64) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            char c = value.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void moveTo(TransferStatus next) throws IOException {

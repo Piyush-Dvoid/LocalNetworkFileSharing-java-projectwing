@@ -47,7 +47,9 @@ public final class PipelineFactory {
         } else {
             LOG.warning("No " + file + " found - using default (mock) backends.");
         }
-        return create(options);
+        Path settingsFile = configDir.resolve("app.properties");
+        AppConfig config = Files.isRegularFile(settingsFile) ? AppConfig.load(settingsFile) : AppConfig.defaults();
+        return create(config, options);
     }
 
     public static AppContext create(Properties options) {
@@ -58,10 +60,12 @@ public final class PipelineFactory {
         return create(config, options, null);
     }
 
-    public static AppContext create(AppConfig config, Properties options, Function<BackendContext, DiscoveryService> discoveryFactory) {
+    public static AppContext create(
+            AppConfig config,
+            Properties options,
+            Function<BackendContext, DiscoveryService> discoveryFactory) {
         java.util.Objects.requireNonNull(config, "config must not be null");
         java.util.Objects.requireNonNull(options, "options must not be null");
-
         DiscoveryRegistry.reset();
         DiscoveryRegistry.registerDefaults();
         TransportRegistry.reset();
@@ -70,7 +74,6 @@ public final class PipelineFactory {
         FileServiceRegistry.registerDefaults();
         TransferEngineRegistry.reset();
         TransferEngineRegistry.registerDefaults();
-
         TaskRunner executor = new TaskExecutor();
         PeerDirectory peers = new InMemoryPeerDirectory();
         TransferStore transfers = new InMemoryTransferStore();

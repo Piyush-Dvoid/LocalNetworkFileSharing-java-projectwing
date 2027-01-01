@@ -60,22 +60,16 @@ class CliReplTest {
         }
     };
 
-    private final PeerDirectory peers = new PeerDirectory() {
-        private final Peer p = peer();
-        public void upsert(Peer x) {}
-        public Optional<Peer> find(String id) { return Optional.of(p); }
-        public void remove(String id) {}
-        public List<Peer> snapshot() { return List.of(p); }
-        public int markStaleOffline(Duration t, Instant n) { return 0; }
-        @Override
-    public void addListener(PeerDirectoryListener listener) {
-        // No-op for this test double
-    }
+    private final List<Peer> knownPeers = new ArrayList<>(List.of(peer()));
 
-    @Override
-    public void removeListener(PeerDirectoryListener listener) {
-        // No-op for this test double
-    }
+    private final PeerDirectory peers = new PeerDirectory() {
+        public void upsert(Peer x) { knownPeers.removeIf(p -> p.peerId().equals(x.peerId())); knownPeers.add(x); }
+        public Optional<Peer> find(String id) { return knownPeers.stream().filter(p -> p.peerId().equals(id)).findFirst(); }
+        public void remove(String id) { knownPeers.removeIf(p -> p.peerId().equals(id)); }
+        public List<Peer> snapshot() { return List.copyOf(knownPeers); }
+        public int markStaleOffline(Duration t, Instant n) { return 0; }
+        public void addListener(PeerDirectoryListener listener) {}
+        public void removeListener(PeerDirectoryListener listener) {}
     };
 
     private static Peer peer() {
@@ -103,6 +97,20 @@ class CliReplTest {
         assertTrue(output.contains("COMPLETED"));
     }
 
+    @Test
+    void addpeerRegistersManualPeerAndListenShowsTcpPort() throws Exception {
+        String output = run("addpeer 192.168.1.30 37022 Desktop-C\npeers\nlisten\nquit\n");
+        assertTrue(output.contains("Added Desktop-C"));
+        assertTrue(output.contains("192.168.1.30"));
+        assertTrue(output.contains("Desktop-C"));
+        assertTrue(output.contains("37021"));
+    }
+
+    @Test
+    void invalidAddpeerIsReported() throws Exception {
+        String output = run("addpeer localhost 99999\nquit\n");
+        assertTrue(output.contains("Invalid peer"));
+    }
     @Test
     void unknownCommandAndMissingPeerAreReportedNotThrown() throws Exception {
         String output = run("dance\nsend 9 x.txt\nquit\n");

@@ -91,4 +91,12 @@ class PipelineSmokeTest {
             assertEquals(3, ctx.peers().snapshot().size());
         }
     }
+
+    @Test
+    void loadsOptionalAppSettingsFromConfigDirectory() throws Exception {
+        Files.writeString(dir.resolve("app.properties"), "tcpPort=37022\n");
+        try (AppContext ctx = PipelineFactory.create(dir)) {
+            assertEquals(37022, ctx.uiServices().config().tcpPort());
+        }
+    }
 }

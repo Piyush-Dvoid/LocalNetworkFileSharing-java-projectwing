@@ -1,3 +1,4 @@
+
 package com.fileshare.app;
 
 import com.fileshare.ui.cli.CliRepl;
@@ -12,15 +13,17 @@ import java.nio.file.Path;
  * <pre>
  *   (no args)        interactive CLI demo
  *   --gui            JavaFX window
- *   --config &lt;dir&gt;   directory containing pipeline.properties (default: ./config)
+ *   --config &lt;dir&gt;   directory containing pipeline.properties
  * </pre>
  */
 public final class Main {
+
     private Main() {}
 
     public static void main(String[] args) throws Exception {
         boolean gui = false;
         Path configDir = Path.of("config");
+
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--gui" -> gui = true;
@@ -31,12 +34,52 @@ public final class Main {
                 }
             }
         }
-        try (AppContext context = PipelineFactory.create(configDir)) {
+
+        if (gui) {
+            runGui(configDir);
+        } else {
+            try (AppContext context = PipelineFactory.create(configDir)) {
+                context.start();
+
+                new CliRepl(
+                    context.uiServices(),
+                    new BufferedReader(new InputStreamReader(System.in)),
+                    System.out
+                ).run();
+            }
+        }
+    }
+
+    private static void runGui(Path configDir) {
+        AppContext context = null;
+
+        try {
+            context = PipelineFactory.create(configDir);
             context.start();
-            if (gui) {
-                FxLauncher.launch(context.uiServices());
-            } else {
-                new CliRepl(context.uiServices(), new BufferedReader(new InputStreamReader(System.in)), System.out).run();
+        } catch (Exception startupFailure) {
+            closeAfterStartupFailure(context, startupFailure);
+            FxLauncher.showStartupError(startupFailure);
+            return;
+        }
+
+        try (AppContext runningContext = context) {
+            FxLauncher.launch(runningContext.uiServices());
+        }
+    }
+
+    static void closeAfterStartupFailure(
+            AutoCloseable context,
+            Exception startupFailure) {
+
+        if (context == null) {
+            return;
+        }
+
+        try {
+            context.close();
+        } catch (Exception cleanupFailure) {
+            if (cleanupFailure != startupFailure) {
+                startupFailure.addSuppressed(cleanupFailure);
             }
         }
     }

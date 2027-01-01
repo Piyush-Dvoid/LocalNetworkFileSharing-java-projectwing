@@ -283,6 +283,48 @@ The intended storage lifecycle is:
 The project contracts and ADR-004 describe this intended lifecycle. The
 current file-service and transfer implementations are not complete.
 
+### 4.4 Integrity verification and corrupt-file policy
+
+1. **Non-blocking sender pre-hash:** Before sending `TRANSFER_REQUEST`, the
+   sender computes the file's SHA-256 digest on a background worker thread
+   (never on the UI thread) while the session is in `CONNECTING` with session
+   message `Preparing/Hashing`. Once hashing finishes, the session metadata is
+   updated with the real digest and the temporary message is cleared before
+   sending `TRANSFER_REQUEST`.
+2. **Receiver verification:** After receiving exactly `sizeBytes` raw bytes
+   and a valid `TRANSFER_COMPLETE` for the same `transferId`, the receiver
+   transitions to `VERIFYING` and compares the computed SHA-256 digest bytes
+   against the expected digest bytes using `MessageDigest.isEqual`
+   (constant-time byte comparison).
+3. **Result exchange and session display:**
+   - **Match:** The receiver publishes the verified `.part` file to its final
+     destination, sends `HASH_RESULT(ok=true, calculatedSha256)`, records
+     `SHA-256 verified` on the session message, and transitions to `COMPLETED`.
+     After confirming `ok=true` and a `MessageDigest.isEqual` match on
+     `calculatedSha256`, the sender also records `SHA-256 verified` on its
+     session message and transitions to `COMPLETED`.
+   - **Mismatch:** The receiver records `FAILED` with session message
+     `integrity check failed`, sends `HASH_RESULT(ok=false, calculatedSha256)`
+     when the digest was computed and the connection remains usable (omitting
+     `calculatedSha256` if unavailable, such as on verification timeout), and
+     does not publish the file. The sender records `FAILED` with
+     `integrity check failed` (prefixed with `Upload failed: ` in upload error
+     reporting).
+4. **Corrupt-file policy (delete, do not keep for diagnostics):** Corrupted
+   downloads are deleted immediately and are not kept on disk for diagnostics.
+   - Temporary `.part` files are deleted whenever verification fails,
+     finalization fails, the transfer is cancelled, or the connection drops
+     unexpectedly.
+   - If a finalized file fails acknowledgment (`HASH_RESULT` send) or fails
+     the transition to `COMPLETED`, the receiver rolls back (deletes) the
+     finalized file so unconfirmed data is never left in the destination
+     directory.
+   - **Rationale:** Keeping corrupt files risks exposing broken or untrusted
+     content to users and consuming disk space with unusable artifacts.
+     Diagnostic context is captured instead through the `HASH_RESULT` message
+     (`calculatedSha256` when available), the session failure message
+     (`integrity check failed`), and application logs.
+
 
 ## 5. Message ordering and connection lifecycle
 
@@ -547,3 +589,4 @@ project leads before implementation.
 
 The network `ProtocolCodec` must be implementable from this document without
 guessing field order, field encoding, frame boundaries, or validation rules.
+

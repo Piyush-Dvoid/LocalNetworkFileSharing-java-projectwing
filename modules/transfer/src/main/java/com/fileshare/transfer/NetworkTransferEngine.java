@@ -19,12 +19,13 @@ import com.fileshare.contracts.protocol.ProtocolException;
 import com.fileshare.contracts.protocol.ProtocolMessage;
 
 import java.io.IOException;
-import java.nio.file.NoSuchFileException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -37,6 +38,12 @@ import java.util.concurrent.TimeUnit;
  * a {@link DownloadTask}. Select with {@code backend.engine=network}.
  */
 public class NetworkTransferEngine implements TransferEngine {
+
+    /** Returns usable disk space in bytes for the given destination directory. */
+    @FunctionalInterface
+    interface FreeSpaceSupplier {
+        long usableSpaceBytes(Path directory) throws IOException;
+    }
 
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     /** Just under the sender's 60 s deadline, so that our TRANSFER_REJECT still reaches it. */
@@ -51,6 +58,8 @@ public class NetworkTransferEngine implements TransferEngine {
     private final FileService files;
     private final TransferTransport transport;
     private final long approvalTimeoutMs;
+    private final long maxFileSizeBytes;
+    private final FreeSpaceSupplier freeSpaceSupplier;
     private final Map<String, Active> active = new ConcurrentHashMap<>();
     private volatile IncomingRequestHandler handler =
             (file, sender) -> ApprovalDecision.reject("No handler installed");
@@ -62,15 +71,32 @@ public class NetworkTransferEngine implements TransferEngine {
 
     public NetworkTransferEngine(AppConfig config, TaskRunner executor, TransferStore store, FileService files,
                                  TransferTransport transport, long approvalTimeoutMs) {
+        this(config, executor, store, files, transport, approvalTimeoutMs,
+                Objects.requireNonNull(config, "config").maxFileSizeBytes(),
+                NetworkTransferEngine::usableSpace);
+    }
+
+    NetworkTransferEngine(AppConfig config, TaskRunner executor, TransferStore store, FileService files,
+                          TransferTransport transport, long approvalTimeoutMs,
+                          long maxFileSizeBytes, FreeSpaceSupplier freeSpaceSupplier) {
         if (approvalTimeoutMs <= 0) {
             throw new IllegalArgumentException("approvalTimeoutMs must be positive");
         }
-        this.config = config;
-        this.executor = executor;
-        this.store = store;
-        this.files = files;
-        this.transport = transport;
+        if (maxFileSizeBytes < 0) {
+            throw new IllegalArgumentException("maxFileSizeBytes must be non-negative");
+        }
+        this.config = Objects.requireNonNull(config, "config");
+        this.executor = Objects.requireNonNull(executor, "executor");
+        this.store = Objects.requireNonNull(store, "store");
+        this.files = Objects.requireNonNull(files, "files");
+        this.transport = Objects.requireNonNull(transport, "transport");
         this.approvalTimeoutMs = approvalTimeoutMs;
+        this.maxFileSizeBytes = maxFileSizeBytes;
+        this.freeSpaceSupplier = Objects.requireNonNull(freeSpaceSupplier, "freeSpaceSupplier");
+    }
+
+    private static long usableSpace(Path directory) throws IOException {
+        return Files.getFileStore(directory).getUsableSpace();
     }
 
     @Override
@@ -141,7 +167,17 @@ public class NetworkTransferEngine implements TransferEngine {
     private void upload(Active transfer, Peer peer, Path file) {
         TransferSession session = transfer.session;
         try {
+            synchronized (session) {
+                if (session.status() == TransferStatus.PENDING) {
+                    session.setMessage("Preparing/Hashing");
+                }
+            }
             if (!store.transition(session, TransferStatus.CONNECTING)) {
+                synchronized (session) {
+                    if ("Preparing/Hashing".equals(session.message().orElse(null))) {
+                        session.setMessage(null);
+                    }
+                }
                 return;
             }
             FileMetadata offered = files.describe(file, session.transferId());
@@ -149,10 +185,15 @@ public class NetworkTransferEngine implements TransferEngine {
                 throw new IOException("File changed before it could be sent");
             }
             session.updateHash(offered);
-            store.publish(session);
-            if (session.status().isTerminal()) {
-                return;
+            synchronized (session) {
+                if ("Preparing/Hashing".equals(session.message().orElse(null))) {
+                    session.setMessage(null);
+                }
+                if (session.status().isTerminal()) {
+                    return;
+                }
             }
+            store.publish(session);
             try (PeerConnection connection =
                          transport.connect(peer.address(), peer.tcpPort(), CONNECT_TIMEOUT_MS)) {
                 transfer.connection = connection;
@@ -227,15 +268,24 @@ public class NetworkTransferEngine implements TransferEngine {
         TransferSession session = transfer.session;
         PeerConnection connection = transfer.connection;
 
-        long limit = config.maxFileSizeBytes();
+        long limit = maxFileSizeBytes;
         ApprovalDecision decision = limit > 0 && session.file().sizeBytes() > limit
-                ? ApprovalDecision.reject("File too large")
+                ? ApprovalDecision.reject("file too large")
                 : askUser(transfer);
 
         Path directory = null;
         if (decision.accepted()) {
+            synchronized (transfer) {
+                if (transfer.cancelled || session.status().isTerminal()) {
+                    return;
+                }
+            }
             directory = decision.destinationDir() == null ? config.downloadDir() : decision.destinationDir();
             Files.createDirectories(directory);
+            long usableSpace = freeSpaceSupplier.usableSpaceBytes(directory);
+            if (session.file().sizeBytes() > usableSpace) {
+                decision = ApprovalDecision.reject("not enough disk space");
+            }
         }
 
         // Deciding and answering are one step, so that a CANCEL already sent is seen before we answer.
