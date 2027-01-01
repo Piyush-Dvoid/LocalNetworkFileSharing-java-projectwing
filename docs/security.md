@@ -68,3 +68,56 @@ These mitigations reduce common input-validation, path-traversal and resource
 exhaustion risks. They do not make transfers safe against malicious peers or
 an attacker with access to the local network. Do not use this MVP to transfer
 sensitive information over untrusted networks.
+
+## Automated regression coverage
+
+The following existing automated tests exercise the security controls described
+above. These are existing regression tests, not newly added tests in this PR.
+
+### Input validation and filesystem safety
+- `ValidationUtilsTest`: `rejectsTraversalAndDrivePaths`,
+  `rejectsEmptyControlAndUnsafeNames`, `validatesFileSizes`,
+  `rejectsPathsOutsideDirectory`, `rejectsSymbolicLinkEscapingDirectory`.
+- `ProtocolMessageTest`: `invalidMessages`.
+- `LocalFileServiceTest`: `partFileRejectsInvalidFileName`,
+  `finalizeDownloadRejectsPathTraversalFilename`,
+  `finalizeDownloadRejectsPartFileOutsideTargetDirectory`,
+  `finalizeDownloadRejectsSymbolicLinkPartFile`,
+  `rollbackFinalizedDownloadDeletesPublishedFile`,
+  `confirmFinalizedDownloadKeepsPublishedFile`,
+  `finalizeDownloadDoesNotOverwriteExistingFile`.
+
+### TCP protocol robustness and slow connections
+- `ProtocolCodecTest`: `rejectsOversizedAndNegativeLengthsBeforeReadingPayload`,
+  `rejectsOneMegabyteGarbageWithoutLargeAllocation`,
+  `rejectsDuplicateKeys`, `rejectsTrailingBytes`,
+  `rejectsFramesContainingSemanticallyInvalidMessages`.
+- `TcpConnectionTest`: `phaseDeadlineIsNotExtendedByTricklingData`,
+  `malformedFrameClosesConnection`, `garbageFrameClosesConnection`,
+  `oversizedFrameLengthClosesConnection`, `receiveTimesOutAndClosesConnection`,
+  `closeUnblocksPendingRead`.
+
+### Bounded workers and connection lifecycle
+- `TaskExecutorTest`: `rejectsTasksWhenWorkerPoolAndQueueAreFull`,
+  `oneHundredTasksNeverExceedConfiguredWorkerLimit`,
+  `shutdownIsIdempotentAndRejectsNewTasks`.
+- `TcpServerTest`: `stopClosesActiveClientConnections`,
+  `stopClosesConnectionsWithQueuedHandlers`,
+  `keepsAcceptingAfterHandlerFails`.
+
+### Transfer approval and cleanup
+- `NetworkTransferEngineTest`: `rejectsRequestExceedingMaxFileSizeBeforeAnyBytesAreSent`,
+  `rejectsRequestWhenUsableSpaceIsInsufficientBeforeAnyBytesAreSent`,
+  `senderCancelDuringDownloadLeavesNoPartFile`,
+  `senderCancelNearCompletionLeavesNoPartFile`,
+  `receiverCancelDuringDownloadLeavesNoPartFile`,
+  `senderDisconnectWhileAwaitingApprovalFails`,
+  `truncatedMessageWhileAwaitingApprovalFails`.
+- `PipelineIntegrationTest`: `rejectsIncomingTransfer`,
+  `cancellationReachesReceiver`,
+  `failsWhenFileChangesAfterTransferOffer`,
+  `completesTwoConcurrentTransfers`.
+
+### Verification
+The full Maven reactor verification completed successfully on 2027-01-01:
+`mvn -B verify` — all 10 modules successful, with no test failures or errors.
