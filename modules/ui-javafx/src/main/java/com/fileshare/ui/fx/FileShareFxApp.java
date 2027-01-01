@@ -17,6 +17,8 @@ import java.util.Set;
  */
 public class FileShareFxApp extends Application {
 
+    private MainController main;
+
     @Override
     public void start(Stage stage) {
         Platform.setImplicitExit(true);
@@ -41,14 +43,24 @@ public class FileShareFxApp extends Application {
             return;
         }
 
-        MainController main =
-            new MainController(FxLauncher.services());
+        main = new MainController(FxLauncher.services());
 
         stage.setTitle("Local Network File Sharing");
-        stage.setScene(new Scene(main.createView(), 900, 600));
+        Scene scene = new Scene(main.createView(), 900, 600);
+        scene.getStylesheets().add(FileShareFxApp.class.getResource("main.css").toExternalForm());
+        stage.setMinWidth(720);
+        stage.setMinHeight(480);
+        stage.setScene(scene);
         stage.show();
     }
-    
+
+    @Override
+    public void stop() {
+        if (main != null) {
+            main.stop();
+        }
+    }
+
     static String startupMessage(Throwable error) {
         Set<Throwable> visited = Collections.newSetFromMap(
             new IdentityHashMap<>()
