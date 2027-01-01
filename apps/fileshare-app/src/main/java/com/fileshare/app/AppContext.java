@@ -44,11 +44,37 @@ public final class AppContext implements AutoCloseable {
 
     @Override
     public void close() {
-        engine.stop();
-        discovery.stop();
-        transport.stop();
-        executor.shutdown();
+        RuntimeException failure = null;
+
+        failure = attemptShutdown(engine::stop, failure);
+        failure = attemptShutdown(discovery::stop, failure);
+        failure = attemptShutdown(transport::stop, failure);
+        failure = attemptShutdown(executor::shutdown, failure);
+
+        if (failure != null) {
+            throw failure;
+        }
     }
+
+    static RuntimeException attemptShutdown(
+            Runnable action,
+            RuntimeException previousFailure) {
+
+        try {
+            action.run();
+        } catch (RuntimeException failure) {
+            if (previousFailure == null) {
+                return failure;
+            }
+
+            if (failure != previousFailure) {
+                previousFailure.addSuppressed(failure);
+            }
+        }
+
+        return previousFailure;
+    }
+
 
     public UiServices uiServices() {
         return new UiServices(config, peers, engine, transfers);
