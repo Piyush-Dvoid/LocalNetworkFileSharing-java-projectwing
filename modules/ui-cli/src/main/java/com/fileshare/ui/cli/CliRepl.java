@@ -90,8 +90,6 @@ public class CliRepl {
         out.println("  peers                     list discovered devices");
         out.println("  addpeer <ip> <port> [name] add a device manually");
         out.println("  listen                    show this device's IP and TCP port");
-        out.println("  addpeer <ip> <port> [name] add a device manually");
-        out.println("  listen                    show this device's IP and TCP port");
         out.println("  send <peer# | name> <file> send a file to a device");
         out.println("  transfers                 list transfers with progress");
         out.println("  cancel <transfer#>        cancel a running transfer");
