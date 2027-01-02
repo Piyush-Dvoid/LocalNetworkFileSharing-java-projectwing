@@ -76,6 +76,10 @@ public class TcpServer {
         }
     }
 
+    int activeConnectionCount() {
+        return activeConnections.size();
+    }
+
     public synchronized int boundPort() {
         if (serverSocket == null) {
             throw new IllegalStateException("Server is not running");
