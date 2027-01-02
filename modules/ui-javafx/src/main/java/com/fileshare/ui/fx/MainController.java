@@ -36,6 +36,7 @@ public class MainController {
 
     private final UiServices services;
     private final DeviceController devices;
+    private final SendFileController sender;
     private final ObservableList<String> transfers = FXCollections.observableArrayList();
     private final Label status = new Label();
     private final Label address = new Label("IPv4  Checking…");
@@ -54,6 +55,7 @@ public class MainController {
 
     public MainController(UiServices services) {
         this.services = services;
+        sender = new SendFileController(services, refresh::restart);
         devices = new DeviceController(services.peers(), services.config().tcpPort());
     }
 
@@ -79,10 +81,12 @@ public class MainController {
         refresh.setOnSucceeded(null);
         refresh.setOnFailed(null);
         refresh.cancel();
+        sender.stop();
         devices.stop();
     }
 
     private void display(Snapshot snapshot) {
+        sender.snapshotDisplayed();
         if (!transfers.equals(snapshot.transfers())) transfers.setAll(snapshot.transfers());
         address.setText(addressLabel(snapshot.addresses()));
         interfaces.setText(String.join("\n", snapshot.addresses()));
@@ -121,6 +125,8 @@ public class MainController {
 
         VBox peerPanel = createPanel("Devices", devices.createView());
         VBox transferPanel = createPanel("Active transfers", transferList);
+        peerPanel.getChildren().add(sender.button(devices.selection()));
+        transferPanel.getChildren().add(1, sender.feedback());
         SplitPane content = new SplitPane(peerPanel, transferPanel);
         content.setOrientation(Orientation.HORIZONTAL);
         content.setDividerPositions(0.48);
@@ -185,6 +191,7 @@ public class MainController {
         double percentage = transfer.progress().progressSnapshot().percentage();
         String peerName = transfer.peer().map(Peer::deviceName).orElse("Unknown device");
         return String.format("%s   ·   %s   ·   %s   ·   %s   ·   %.0f%%",
-                transfer.file().fileName(), transfer.direction(), peerName, transfer.status(), percentage);
+                transfer.file().fileName(), transfer.direction(), peerName, transfer.message().filter("Preparing/Hashing"::equals)
+                        .orElse(transfer.status().name()), percentage);
     }
 }

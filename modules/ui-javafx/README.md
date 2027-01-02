@@ -24,3 +24,10 @@ trigger one follow-up snapshot. The UI reuses the contracts from #10 and #15.
 For a two-device check, start two instances on the same LAN with distinct device IDs and real UDP discovery.
 Select the other device, confirm it stays selected during updates, then stop the other instance and check
 the offline style after the configured timeout. Try adding its endpoint again and confirm it is rejected.
+
+## Sending a file
+
+Select an online peer and click **Send file...**. Cancelling the chooser has no effect.
+The transfers panel shows preparation immediately. A JavaFX service rechecks the peer and calls
+`TransferEngine.send` off the UI thread. The network engine handles hashing and connecting on
+its existing workers. Closing the dashboard cancels pending preparation and removes its listener.

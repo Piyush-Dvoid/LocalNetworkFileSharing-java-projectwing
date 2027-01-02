@@ -214,5 +214,9 @@ final class DeviceController {
         if (adding != null) adding.cancel();
     }
 
+    javafx.beans.property.ReadOnlyObjectProperty<Peer> selection() {
+        return list.getSelectionModel().selectedItemProperty();
+    }
+
     int count() { return list.getItems().size(); }
 }
