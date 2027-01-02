@@ -22,10 +22,13 @@ public class TaskExecutor implements TaskRunner {
 
     private static final int DEFAULT_WORKER_THREADS = 16;
     private static final int DEFAULT_QUEUE_CAPACITY = 100;
+    private static final int DEFAULT_APPROVAL_THREADS = 4;
+    private static final int DEFAULT_APPROVAL_QUEUE_CAPACITY = 16;
     private static final int SCHEDULER_THREADS = 2;
     private static final long SHUTDOWN_TIMEOUT_SECONDS = 2;
 
     private final ThreadPoolExecutor workers;
+    private final ThreadPoolExecutor approvals;
     private final ScheduledExecutorService scheduler;
 
     public TaskExecutor() {
@@ -33,11 +36,21 @@ public class TaskExecutor implements TaskRunner {
     }
 
     public TaskExecutor(int workerThreads, int queueCapacity) {
+        this(workerThreads, queueCapacity, DEFAULT_APPROVAL_THREADS, DEFAULT_APPROVAL_QUEUE_CAPACITY);
+    }
+
+    public TaskExecutor(int workerThreads, int queueCapacity, int approvalThreads, int approvalQueueCapacity) {
         if (workerThreads <= 0) {
             throw new IllegalArgumentException("Worker thread count must be positive.");
         }
         if (queueCapacity <= 0) {
             throw new IllegalArgumentException("Queue capacity must be positive.");
+        }
+        if (approvalThreads <= 0) {
+            throw new IllegalArgumentException("Approval thread count must be positive.");
+        }
+        if (approvalQueueCapacity <= 0) {
+            throw new IllegalArgumentException("Approval queue capacity must be positive.");
         }
 
         this.workers = new ThreadPoolExecutor(
@@ -47,6 +60,16 @@ public class TaskExecutor implements TaskRunner {
                 TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(queueCapacity),
                 namedDaemon("fileshare-worker"),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+
+        this.approvals = new ThreadPoolExecutor(
+                approvalThreads,
+                approvalThreads,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(approvalQueueCapacity),
+                namedDaemon("fileshare-approval"),
                 new ThreadPoolExecutor.AbortPolicy()
         );
 
@@ -74,6 +97,30 @@ public class TaskExecutor implements TaskRunner {
     }
 
     @Override
+    public Future<?> submitApproval(Runnable task) {
+        Objects.requireNonNull(task, "Task must not be null.");
+        Runnable logged = logFailures(task);
+
+        try {
+            try {
+                return approvals.submit(logged);
+            } catch (RejectedExecutionException full) {
+                // Cancelled prompts stay queued until purged, and must not use up capacity.
+                approvals.purge();
+                return approvals.submit(logged);
+            }
+        } catch (RejectedExecutionException exception) {
+            String reason = approvals.isShutdown()
+                    ? "executor is shut down"
+                    : "approval pool and queue are full";
+
+            throw new RejectedExecutionException(
+                    "Cannot submit approval: " + reason + ".", exception
+            );
+        }
+    }
+
+    @Override
     public ScheduledFuture<?> scheduleAtFixedRate(
             Runnable task, long initialDelayMs, long periodMs) {
 
@@ -96,10 +143,14 @@ public class TaskExecutor implements TaskRunner {
     @Override
     public void shutdown() {
         workers.shutdown();
+        approvals.shutdown();
         scheduler.shutdown();
 
         try {
             boolean workersStopped = workers.awaitTermination(
+                    SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS
+            );
+            boolean approvalsStopped = approvals.awaitTermination(
                     SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS
             );
             boolean schedulerStopped = scheduler.awaitTermination(
@@ -108,6 +159,9 @@ public class TaskExecutor implements TaskRunner {
 
             if (!workersStopped) {
                 workers.shutdownNow();
+            }
+            if (!approvalsStopped) {
+                approvals.shutdownNow();
             }
             if (!schedulerStopped) {
                 scheduler.shutdownNow();
@@ -118,6 +172,11 @@ public class TaskExecutor implements TaskRunner {
                         SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS
                 );
             }
+            if (!approvalsStopped) {
+                approvals.awaitTermination(
+                        SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS
+                );
+            }
             if (!schedulerStopped) {
                 scheduler.awaitTermination(
                         SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS
@@ -125,6 +184,7 @@ public class TaskExecutor implements TaskRunner {
             }
         } catch (InterruptedException exception) {
             workers.shutdownNow();
+            approvals.shutdownNow();
             scheduler.shutdownNow();
             Thread.currentThread().interrupt();
         }

@@ -30,6 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -339,8 +340,13 @@ public class NetworkTransferEngine implements TransferEngine {
         InetAddress sender = senderAddress(transfer.connection.remoteDescription());
         ApprovalDecision[] answer = new ApprovalDecision[1];
         IncomingRequestHandler current = handler;
-        Future<?> prompt = executor.submit(
-                () -> answer[0] = current.onIncomingRequest(transfer.session.file(), sender));
+        Future<?> prompt;
+        try {
+            prompt = executor.submitApproval(
+                    () -> answer[0] = current.onIncomingRequest(transfer.session.file(), sender));
+        } catch (RejectedExecutionException e) {
+            return ApprovalDecision.reject("Receiver is busy");
+        }
         synchronized (transfer) {
             transfer.task = prompt;
             if (transfer.cancelled) {

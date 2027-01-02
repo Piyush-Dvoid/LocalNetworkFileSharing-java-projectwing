@@ -70,6 +70,7 @@ all modules <-  apps/fileshare-app                                              
 | Discovery listener / scheduler | Receive UDP packets; periodic broadcasts and stale-peer sweep |
 | Transport accept thread | Accept incoming connections |
 | Transfer workers | One upload/download task per transfer |
+| Approval pool (4 threads, queue of 16) | Incoming request prompts, kept off the workers so they cannot be starved |
 
 All of them are created by `TaskRunner` (`TaskExecutor`). UI updates from workers use `Platform.runLater` or
 JavaFX properties.

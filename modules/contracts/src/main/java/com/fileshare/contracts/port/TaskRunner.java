@@ -8,6 +8,16 @@ public interface TaskRunner {
 
     Future<?> submit(Runnable task);
 
+    /**
+     * Runs an approval prompt, which the caller blocks on. Implementations with a fixed worker pool must run it on
+     * separate, bounded capacity: otherwise the waiting callers can starve their own prompts.
+     *
+     * @throws java.util.concurrent.RejectedExecutionException if there is no room for another prompt
+     */
+    default Future<?> submitApproval(Runnable task) {
+        return submit(task);
+    }
+
     ScheduledFuture<?> scheduleAtFixedRate(Runnable task, long initialDelayMs, long periodMs);
 
     /** Stops accepting work and interrupts running tasks. */

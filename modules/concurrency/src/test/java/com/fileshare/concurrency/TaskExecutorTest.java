@@ -223,4 +223,46 @@ class TaskExecutorTest {
                 () -> executor.scheduleAtFixedRate(() -> {}, 0, 10)
         );
     }
+
+    @Test
+    void approvalRunsWhileWorkersAreBusyAndCapacityIsBounded() throws Exception {
+        TaskExecutor executor = new TaskExecutor(1, 1, 1, 1);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Runnable block = () -> {
+            started.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            executor.submit(() -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            executor.submitApproval(block);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            java.util.concurrent.Future<?> queued = executor.submitApproval(() -> { });
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    java.util.concurrent.RejectedExecutionException.class,
+                    () -> executor.submitApproval(() -> { }));
+
+            // A cancelled prompt gives its queue slot back.
+            queued.cancel(true);
+            executor.submitApproval(() -> { });
+        } finally {
+            release.countDown();
+            executor.shutdown();
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(
+                java.util.concurrent.RejectedExecutionException.class,
+                () -> executor.submitApproval(() -> { }));
+    }
 }
