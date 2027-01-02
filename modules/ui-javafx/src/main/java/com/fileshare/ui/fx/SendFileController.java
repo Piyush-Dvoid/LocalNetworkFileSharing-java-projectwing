@@ -21,17 +21,14 @@ import javafx.stage.Window;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /** Starts uploads on JavaFX workers and processes a selected batch sequentially. */
 final class SendFileController {
     private final UiServices services;
     private final Runnable refresh;
     private final Label feedback = new Label();
-    private final PendingUploads pending = new PendingUploads();
-    private final UploadQueue queue = new UploadQueue();
+    private final UploadQueueCoordinator queue = new UploadQueueCoordinator();
     private Window owner;
     private boolean stopped;
     private boolean queueActive;
@@ -69,7 +66,7 @@ final class SendFileController {
         preparation.setOnSucceeded(event -> {
             if (stopped) return;
             TransferSession session = preparation.getValue();
-            pending.track(session);
+            queue.track(session);
             feedback.setText(MainController.transferSummary(session));
             if (session.status().isTerminal()) finished(session);
             else refresh.run();
@@ -77,6 +74,7 @@ final class SendFileController {
         preparation.setOnFailed(event -> {
             if (stopped) return;
             showError("The transfer could not be started", preparation.getException().getMessage());
+            queue.completeActive();
             startNext();
         });
         services.transfers().addListener(listener);
@@ -136,7 +134,7 @@ final class SendFileController {
         }
 
         feedback.setText("Preparing... | " + file.getFileName()
-                + " | " + selected.deviceName() + " | " + queue.size() + " remaining");
+                + " | " + selected.deviceName() + " | " + queue.remaining() + " remaining");
         preparation.restart();
     }
 
@@ -147,7 +145,7 @@ final class SendFileController {
     }
 
     private void finished(TransferSession session) {
-        if (stopped || !pending.consume(session)) return;
+        if (stopped || !queue.complete(session)) return;
         refresh.run();
         if (session.status() == TransferStatus.FAILED || session.status() == TransferStatus.REJECTED) {
             showError("Could not send " + session.file().fileName(), session.message().orElse(null));
@@ -175,15 +173,4 @@ final class SendFileController {
     }
 
     // The send result and store listener may report the same terminal state.
-    static final class PendingUploads {
-        private final Set<String> ids = new HashSet<>();
-
-        void track(TransferSession session) {
-            ids.add(session.transferId());
-        }
-
-        boolean consume(TransferSession session) {
-            return session.status().isTerminal() && ids.remove(session.transferId());
-        }
-    }
 }
