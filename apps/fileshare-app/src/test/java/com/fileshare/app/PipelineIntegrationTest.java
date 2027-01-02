@@ -311,9 +311,14 @@ class PipelineIntegrationTest {
 
     @Test
     void boundsWorkersAndRecoversAfterConnectionFlood() throws Exception {
+        Path source = Files.write(tempDir.resolve("flood-recovery.bin"), data(16_384));
+
         try (Apps apps = startApps()) {
+            apps.receiver.engine().setIncomingRequestHandler(
+                    (file, from) -> ApprovalDecision.accept(apps.receiver.config().downloadDir()));
+
             List<Socket> clients = new java.util.ArrayList<>();
-            int rejected = 0;
+            java.util.Set<Socket> rejected = new java.util.HashSet<>();
             try {
                 for (int i = 0; i < 150; i++) {
                     Socket client = new Socket();
@@ -327,37 +332,53 @@ class PipelineIntegrationTest {
                         client.close();
                     }
                 }
-                Thread.sleep(750);
-                for (Socket client : clients) {
-                    try {
-                        if (client.getInputStream().read() == -1) rejected++;
-                    } catch (java.net.SocketTimeoutException ignored) {
-                        // Handler is active or queued.
+
+                await(() -> {
+                    for (Socket client : clients) {
+                        try {
+                            if (client.getInputStream().read() == -1) {
+                                rejected.add(client);
+                            }
+                        } catch (java.net.SocketTimeoutException ignored) {
+                            // Connection is still active or queued.
+                        } catch (java.io.IOException ignored) {
+                            rejected.add(client);
+                        }
                     }
-                }
+                    return !rejected.isEmpty();
+                }, "server rejecting excess flood connections");
+
                 long workers = Thread.getAllStackTraces().keySet().stream()
                         .filter(Thread::isAlive)
                         .filter(t -> t.getName().startsWith("fileshare-worker-"))
                         .count();
+
                 assertTrue(workers <= 32, "Worker count must remain bounded");
-                assertTrue(rejected > 0, "Excess connections should be rejected");
+                assertTrue(rejected.size() > 0, "Excess connections should be rejected");
             } finally {
                 for (Socket client : clients) {
-                    try { client.close(); } catch (java.io.IOException ignored) { }
+                    try {
+                        client.close();
+                    } catch (java.io.IOException ignored) {
+                        // Already closed by the server.
+                    }
                 }
             }
-            Thread.sleep(500);
-            try (Socket recovered = new Socket()) {
-                recovered.connect(new InetSocketAddress(
-                        InetAddress.getLoopbackAddress(),
-                        apps.receiver.config().tcpPort()), 2_000);
-                recovered.setSoTimeout(2_000);
-                recovered.getOutputStream().write(rawTransferRequest(
-                        UUID.randomUUID().toString(), "../recovery.txt", "1", "0".repeat(64)));
-                recovered.getOutputStream().flush();
-                assertEquals(-1, recovered.getInputStream().read(),
-                        "Server should recover and safely reject a new request");
-            }
+
+            Peer peer = awaitPeer(apps.sender, apps.receiver.config().deviceId());
+            TransferSession sent = apps.sender.engine().send(peer, source);
+
+            await(() -> sent.status().isTerminal(), "valid transfer after connection flood");
+            assertEquals(TransferStatus.COMPLETED, sent.status());
+
+            await(() -> apps.receiver.transfers().find(sent.transferId())
+                            .map(session -> session.status() == TransferStatus.COMPLETED)
+                            .orElse(false),
+                    "receiver completing valid transfer after connection flood");
+
+            Path received = apps.receiver.config().downloadDir().resolve(source.getFileName());
+            await(() -> Files.exists(received), "recovered transfer file publication");
+            assertArrayEquals(Files.readAllBytes(source), Files.readAllBytes(received));
         }
     }
     @Test
