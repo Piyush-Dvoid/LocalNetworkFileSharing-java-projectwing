@@ -22,16 +22,19 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
-/** Start sends on a JavaFX worker. The engine owns the resulting upload. */
+/** Starts uploads on JavaFX workers and processes a selected batch sequentially. */
 final class SendFileController {
     private final UiServices services;
     private final Runnable refresh;
     private final Label feedback = new Label();
     private final PendingUploads pending = new PendingUploads();
+    private final UploadQueue queue = new UploadQueue();
     private Window owner;
     private boolean stopped;
+    private boolean queueActive;
     private Peer selected;
     private Path file;
 
@@ -73,8 +76,8 @@ final class SendFileController {
         });
         preparation.setOnFailed(event -> {
             if (stopped) return;
-            feedback.setText("");
             showError("The transfer could not be started", preparation.getException().getMessage());
+            startNext();
         });
         services.transfers().addListener(listener);
     }
@@ -86,32 +89,61 @@ final class SendFileController {
     Button button(ReadOnlyObjectProperty<Peer> selection) {
         Button button = new Button("Send file...");
         button.disableProperty().bind(Bindings.createBooleanBinding(
-                () -> !online(selection.get()) || preparation.isRunning(), selection, preparation.runningProperty()));
+                () -> !online(selection.get()) || preparation.isRunning() || queueActive,
+                selection, preparation.runningProperty()));
         button.setOnAction(event -> {
             Peer peer = selection.get();
-            if (stopped || !online(peer)) return;
+            if (stopped || !online(peer) || queueActive) return;
             Window window = button.getScene().getWindow();
             FileChooser chooser = new FileChooser();
-            chooser.setTitle("Send file to " + peer.deviceName());
-            File chosen = chooser.showOpenDialog(window);
-            if (chosen != null) send(peer, chosen.toPath(), window);
+            chooser.setTitle("Send files to " + peer.deviceName());
+            List<File> chosen = chooser.showOpenMultipleDialog(window);
+            if (chosen != null && !chosen.isEmpty()) {
+                List<Path> paths = chosen.stream().map(File::toPath).toList();
+                sendFiles(peer, paths, window);
+            }
         });
         return button;
     }
 
     void send(Peer peer, Path path, Window window) {
-        if (stopped || preparation.isRunning() || !online(peer)) return;
+        if (path == null) return;
+        sendFiles(peer, List.of(path), window);
+    }
+
+    void sendFiles(Peer peer, List<Path> paths, Window window) {
+        if (stopped || queueActive || preparation.isRunning() || !online(peer)
+                || paths == null || paths.isEmpty()) return;
+
+        queue.clear();
+        queue.addAll(paths);
+        if (queue.isEmpty()) return;
+
         owner = window;
         selected = peer;
-        file = path;
-        feedback.setText("Preparing...   ·   " + path.getFileName() + "   ·   " + peer.deviceName());
+        queueActive = true;
+        startNext();
+    }
+
+    private void startNext() {
+        if (stopped || preparation.isRunning()) return;
+
+        file = queue.pollNext();
+        if (file == null) {
+            queueActive = false;
+            feedback.setText("Queue finished");
+            return;
+        }
+
+        feedback.setText("Preparing... | " + file.getFileName()
+                + " | " + selected.deviceName() + " | " + queue.size() + " remaining");
         preparation.restart();
     }
 
     Label feedback() { return feedback; }
 
     void snapshotDisplayed() {
-        if (!preparation.isRunning()) feedback.setText("");
+        if (!preparation.isRunning() && !queueActive) feedback.setText("");
     }
 
     private void finished(TransferSession session) {
@@ -120,6 +152,7 @@ final class SendFileController {
         if (session.status() == TransferStatus.FAILED || session.status() == TransferStatus.REJECTED) {
             showError("Could not send " + session.file().fileName(), session.message().orElse(null));
         }
+        startNext();
     }
 
     private void showError(String heading, String message) {
@@ -135,14 +168,20 @@ final class SendFileController {
 
     void stop() {
         stopped = true;
+        queue.clear();
+        queueActive = false;
         services.transfers().removeListener(listener);
         preparation.cancel();
     }
 
-    // Both send() and the store can report the same terminal state. Consume each ID once on the FX thread.
+    // The send result and store listener may report the same terminal state.
     static final class PendingUploads {
         private final Set<String> ids = new HashSet<>();
-        void track(TransferSession session) { ids.add(session.transferId()); }
+
+        void track(TransferSession session) {
+            ids.add(session.transferId());
+        }
+
         boolean consume(TransferSession session) {
             return session.status().isTerminal() && ids.remove(session.transferId());
         }
