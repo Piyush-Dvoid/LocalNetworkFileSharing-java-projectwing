@@ -3,6 +3,8 @@
 A Java 21 desktop app that lets devices on the same Wi-Fi network or hotspot **discover each other and transfer files
 directly** - no cloud, no internet. UDP for discovery, TCP for transfer, SHA-256 for integrity, JavaFX for the UI.
 
+> **Security note:** Transfers currently use neither transport encryption nor peer authentication. Use this application only on trusted networks. SHA-256 checks file integrity; it does not provide confidentiality or verify sender identity.
+
 Built as a modular Maven monorepo for a team working in parallel without stepping on each other: every module depends
 only on `contracts`, and **every component already has a working mock backend**, so the whole app runs on day one.
 You replace one mock at a time with the real implementation.

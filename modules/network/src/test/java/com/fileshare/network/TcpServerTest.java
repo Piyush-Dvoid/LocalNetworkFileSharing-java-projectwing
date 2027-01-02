@@ -9,9 +9,12 @@ import com.fileshare.contracts.port.TaskRunner;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
@@ -132,6 +135,63 @@ class TcpServerTest {
     }
 
     @Test
+    void boundsRetainedSocketsDuringConnectionFloodAndReleasesThem() throws Exception {
+        ExecutorService acceptExecutor = Executors.newSingleThreadExecutor();
+        ThreadPoolExecutor handlers = new ThreadPoolExecutor(
+                1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(2));
+        AtomicInteger submissions = new AtomicInteger();
+        TaskRunner boundedRunner = new TaskRunner() {
+            @Override
+            public Future<?> submit(Runnable task) {
+                return submissions.getAndIncrement() == 0
+                        ? acceptExecutor.submit(task) : handlers.submit(task);
+            }
+            @Override
+            public ScheduledFuture<?> scheduleAtFixedRate(
+                    Runnable task, long initialDelayMs, long periodMs) {
+                throw new UnsupportedOperationException();
+            }
+            @Override
+            public void shutdown() {
+                acceptExecutor.shutdownNow();
+                handlers.shutdownNow();
+            }
+        };
+        TcpServer floodServer = new TcpServer(0, boundedRunner);
+        CountDownLatch handlerStarted = new CountDownLatch(1);
+        CountDownLatch releaseHandlers = new CountDownLatch(1);
+        List<Socket> clients = new ArrayList<>();
+        try {
+            floodServer.start(connection -> {
+                handlerStarted.countDown();
+                try { releaseHandlers.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            for (int i = 0; i < 20; i++) {
+                clients.add(new Socket(InetAddress.getLoopbackAddress(), floodServer.boundPort()));
+            }
+            assertTrue(handlerStarted.await(2, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (floodServer.activeConnectionCount() < 3 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(3, floodServer.activeConnectionCount(),
+                    "Only one running and two queued handlers should retain sockets");
+        } finally {
+            clients.forEach(client -> {
+                try { client.close(); } catch (IOException ignored) { }
+            });
+            releaseHandlers.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (floodServer.activeConnectionCount() != 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(0, floodServer.activeConnectionCount());
+            floodServer.stop();
+            boundedRunner.shutdown();
+        }
+    }
+    @Test
     void stopClosesActiveClientConnections() throws Exception {
         CountDownLatch handlerStarted = new CountDownLatch(1);
         CountDownLatch releaseHandler = new CountDownLatch(1);
@@ -152,6 +212,8 @@ class TcpServerTest {
             server.stop();
             assertTrue(active.get().isClosed(),
                     "Server stop should close active client connections");
+            assertEquals(0, server.activeConnectionCount(),
+                    "Server stop should release retained connection references");
         } finally {
             releaseHandler.countDown();
         }
